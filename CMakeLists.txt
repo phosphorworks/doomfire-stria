@@ -29,18 +29,20 @@ set(GEN_C "${CMAKE_CURRENT_BINARY_DIR}/doomfire_stria_gen.c")
 
 add_custom_command(
     OUTPUT "${GEN_C}"
-    COMMAND "${STRIA_EXECUTABLE}" emit-c "${CMAKE_CURRENT_SOURCE_DIR}/src/main.stria" -o "${GEN_C}"
+    COMMAND "${STRIA_EXECUTABLE}" emit-c "${CMAKE_CURRENT_SOURCE_DIR}" -o "${GEN_C}"
     DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/stria.toml"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/main.stria"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/fire.stria"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/sys/posix.stria"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/sys/posix_bridge.h"
     COMMENT "Emitting C11 from Stria sources"
     VERBATIM
 )
 
 add_executable(doomfire-stria "${GEN_C}" src/sys/posix_bridge.c)
 set_target_properties(doomfire-stria PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(doomfire-stria PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/sys")
 target_compile_options(doomfire-stria PRIVATE -Wall -Wextra -Wpedantic -Werror)
 set_source_files_properties(src/sys/posix_bridge.c PROPERTIES
     COMPILE_DEFINITIONS "_POSIX_C_SOURCE=200809L"
@@ -50,7 +52,7 @@ target_link_libraries(doomfire-stria PRIVATE m)
 
 include(CTest)
 if(BUILD_TESTING)
-    add_test(NAME stria_fire_unit_tests COMMAND "${STRIA_EXECUTABLE}" test "${CMAKE_CURRENT_SOURCE_DIR}/src/fire.stria")
+    add_test(NAME stria_fire_unit_tests COMMAND "${STRIA_EXECUTABLE}" test "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 
 include(GNUInstallDirs)

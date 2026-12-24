@@ -3,41 +3,20 @@
 
 module sys/posix
 
-@extern("C")
-fn df_write_stdout(inout first: u8, len: usize) -> bool needs Ffi
+cimport "posix_bridge.h" as c
 
-@extern("C")
-fn df_now_ms() -> i64 needs Ffi
-
-@extern("C")
-fn df_read_seed() -> u64 needs Ffi
-
-@extern("C")
-fn df_read_seconds(inout out_seconds: f64) -> i32 needs Ffi
-
-@extern("C")
-fn df_env_simd() -> bool needs Ffi
-
-@extern("C")
-fn df_get_term_size(inout out_cols: usize, inout out_rows: usize) -> bool needs Ffi
-
-@extern("C")
-fn df_install_signals() needs Ffi
-
-@extern("C")
-fn df_stop_requested() -> bool needs Ffi
-
-@extern("C")
-fn df_reset_signal_count() needs Ffi
-
-@extern("C")
-fn df_reraise_stop_signal() needs Ffi
-
-@extern("C")
-fn df_write_result_json(frames: u64, seconds: f64, cols: usize, rows: usize, bytes_avg: u64) needs Ffi
-
-@extern("C")
-fn df_eprint_no_tty_size() needs Ffi
+overlay c "posix_bridge.h" {
+    fn df_write_bytes as write_bytes_c(in fd, mut_slice(len) data);
+    fn df_write_cstr as write_cstr_c(in fd, cstr text);
+    fn df_write_env_file as write_env_file_c(cstr env_name, mut_slice(len) data) error(nonzero);
+    fn df_monotonic_time as monotonic_time_c(out sec, out nsec);
+    fn df_tty_size as tty_size_c(out cols, out rows) error(nonzero);
+    fn df_getenv_copy as getenv_copy_c(cstr name, mut_slice(len) buf, out out_len);
+    fn df_install_signals as install_signals_c();
+    fn df_stop_requested as stop_requested_c();
+    fn df_reset_signal_count as reset_signal_count_c();
+    fn df_reraise_stop_signal as reraise_stop_signal_c();
+}
 
 @flat @zero_pad
 pub struct TermSize {
@@ -46,91 +25,67 @@ pub struct TermSize {
     ok: bool,
 }
 
-@flat @zero_pad
-pub struct SecondsConfig {
-    seconds: f64,
-    status: i32,
-}
-
-pub fn write_stdout(inout buf: view mut [u8], offset: usize, len: usize) -> bool {
-    if len == 0usize {
+pub fn write_stdout(data: view mut [u8]) -> bool {
+    if Slice.len(data) == 0usize {
         return true
     }
-    let total = Slice.len(buf)
-    assert(offset < total)
-    assert(len <= (total - offset))
-    trust("offset and len are bounds-checked within buf before passing &buf[offset] to write_all") {
-        df_write_stdout(inout buf[offset], len)
+    write_bytes_c(c.DF_STDOUT_FD, data)
+}
+
+pub fn write_stdout_cstr(text: CStr) -> bool {
+    write_cstr_c(c.DF_STDOUT_FD, text)
+}
+
+pub fn write_stderr_bytes(data: view mut [u8]) -> bool {
+    if Slice.len(data) == 0usize {
+        return true
     }
+    write_bytes_c(c.DF_STDERR_FD, data)
+}
+
+pub fn write_stderr_cstr(text: CStr) -> bool {
+    write_cstr_c(c.DF_STDERR_FD, text)
+}
+
+pub fn write_env_file(env_name: CStr, data: view mut [u8]) {
+    let _ = write_env_file_c(env_name, data) catch |_| {}
 }
 
 pub fn now_ms() -> i64 {
-    trust("clock_gettime(CLOCK_MONOTONIC) is thread-safe and reads OS monotonic time") {
-        df_now_ms()
-    }
+    let t = monotonic_time_c()
+    (t.0 * 1000i64) + (t.1 / 1000000i64)
 }
 
-pub fn read_seed() -> u64 {
-    trust("reads DOOMFIRE_SEED env or CLOCK_MONOTONIC without mutating caller memory") {
-        df_read_seed()
-    }
+pub fn clock_seed() -> u64 {
+    let t = monotonic_time_c()
+    (u64.from(t.0) *% 1000000000u64) +% u64.from(t.1)
 }
 
-pub fn read_seconds() -> SecondsConfig {
-    var secs: f64 = 0.0
-    let st = trust("writes only to stack-local out_seconds and reads DOOMFIRE_SECONDS") {
-        df_read_seconds(inout secs)
+pub fn tty_size() -> TermSize {
+    let sz = tty_size_c() catch |_| {
+        return TermSize.{ cols: 0usize, rows: 0usize, ok: false }
     }
-    SecondsConfig.{ seconds: secs, status: st }
+    TermSize.{ cols: sz.0, rows: sz.1, ok: true }
 }
 
-pub fn use_simd() -> bool {
-    trust("reads DOOMFIRE_SIMD environment variable") {
-        df_env_simd()
-    }
-}
-
-pub fn get_term_size() -> TermSize {
-    var cols: usize = 0usize
-    var rows: usize = 0usize
-    let ok = trust("writes only to stack-local cols and rows via TIOCGWINSZ or env") {
-        df_get_term_size(inout cols, inout rows)
-    }
-    TermSize.{ cols: cols, rows: rows, ok: ok }
+// Copies an environment variable value into buf.
+// Returns (status, len): status 0 = found, 1 = unset, -1 = buffer too small.
+pub fn getenv_copy(name: CStr, buf: view mut [u8]) -> (i32, usize) {
+    getenv_copy_c(name, buf)
 }
 
 pub fn install_signals() {
-    trust("installs async-signal-safe sig_atomic_t handler for SIGINT, SIGTERM, SIGHUP") {
-        df_install_signals()
-    }
+    install_signals_c()
 }
 
 pub fn stop_requested() -> bool {
-    trust("reads volatile sig_atomic_t stop flag") {
-        df_stop_requested()
-    }
+    stop_requested_c()
 }
 
 pub fn reset_signal_count() {
-    trust("resets volatile sig_atomic_t signal counter before terminal restore write") {
-        df_reset_signal_count()
-    }
+    reset_signal_count_c()
 }
 
 pub fn reraise_stop_signal() {
-    trust("restores default disposition and raises recorded termination signal") {
-        df_reraise_stop_signal()
-    }
-}
-
-pub fn write_result_json(frames: u64, seconds: f64, cols: usize, rows: usize, bytes_avg: u64) {
-    trust("formats fixed-size JSON summary and writes DOOMFIRE_RESULT if set") {
-        df_write_result_json(frames, seconds, cols, rows, bytes_avg)
-    }
-}
-
-pub fn eprint_no_tty_size() {
-    trust("writes static diagnostic message to stderr") {
-        df_eprint_no_tty_size()
-    }
+    reraise_stop_signal_c()
 }
