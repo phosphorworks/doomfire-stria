@@ -8,72 +8,146 @@ import fire
 import sys/posix
 
 @flat @zero_pad
-struct StatusScratch {
+struct Scratch256 {
     data: [u8; 256],
 }
 
-fn main() -> i32 {
-    let sec_cfg = posix.read_seconds()
-    if sec_cfg.status < 0 {
+fn apply_env_defaults(cli_cfg: fire.RunOptions) -> fire.RunOptions {
+    var cfg = cli_cfg
+    var buf = Scratch256.{ ..zeroed }
+
+    if !cfg.has_seconds {
+        let sec = posix.getenv_copy("DOOMFIRE_SECONDS", Slice.as_mut(inout buf.data))
+        if sec.0 < 0 {
+            let _ = posix.write_stderr_cstr("doomfire-stria: DOOMFIRE_SECONDS is too long\n")
+            cfg.status = fire.CLI_ERR
+            return cfg
+        }
+        if sec.0 == 0 {
+            let sec_val = Slice.sub(Slice.as_view(buf.data), 0usize, sec.1)
+            match fire.parse_seconds_f64(sec_val) {
+                .Some(v) => {
+                    cfg.has_seconds = true
+                    cfg.seconds = v
+                },
+                .None => {
+                    let _ = posix.write_stderr_cstr("doomfire-stria: DOOMFIRE_SECONDS is not a number of seconds: ")
+                    let _ = posix.write_stderr_bytes(Slice.sub(Slice.as_mut(inout buf.data), 0usize, sec.1))
+                    let _ = posix.write_stderr_cstr("\n")
+                    cfg.status = fire.CLI_ERR
+                    return cfg
+                },
+            }
+        }
+    }
+
+    if !cfg.has_seed {
+        let seed = posix.getenv_copy("DOOMFIRE_SEED", Slice.as_mut(inout buf.data))
+        if seed.0 == 0 {
+            cfg.has_seed = true
+            cfg.seed = fire.parse_seed_u64(Slice.sub(Slice.as_view(buf.data), 0usize, seed.1))
+        }
+    }
+
+    if !cfg.simd {
+        let simd = posix.getenv_copy("DOOMFIRE_SIMD", Slice.as_mut(inout buf.data))
+        if simd.0 == 0 {
+            cfg.simd = Slice.sub(Slice.as_view(buf.data), 0usize, simd.1) == "1"
+        }
+    }
+
+    cfg
+}
+
+fn resolve_term_size() -> posix.TermSize {
+    let tty = posix.tty_size()
+    if tty.ok {
+        return tty
+    }
+    var buf = Scratch256.{ ..zeroed }
+    var cols: usize = 0usize
+    var rows: usize = 0usize
+
+    let c_env = posix.getenv_copy("COLUMNS", Slice.as_mut(inout buf.data))
+    if c_env.0 == 0 {
+        cols = fire.parse_dim_usize(Slice.sub(Slice.as_view(buf.data), 0usize, c_env.1))
+    }
+    let r_env = posix.getenv_copy("LINES", Slice.as_mut(inout buf.data))
+    if r_env.0 == 0 {
+        rows = fire.parse_dim_usize(Slice.sub(Slice.as_view(buf.data), 0usize, r_env.1))
+    }
+    if (cols == 0usize) or (rows == 0usize) {
+        return posix.TermSize.{ cols: 0usize, rows: 0usize, ok: false }
+    }
+    posix.TermSize.{ cols: cols, rows: rows, ok: true }
+}
+
+fn main(args: view [Str]) -> i32 needs Alloc {
+    let cli_cfg = fire.parse_cli_args(args, fire.RunOptions.{ ..zeroed })
+    if cli_cfg.status == fire.CLI_HELP {
+        let _ = posix.write_stdout_cstr("Usage: doomfire-stria [--simd] [--seconds N] [--seed N] [--help]\n")
+        return 0
+    }
+    if cli_cfg.status != fire.CLI_OK {
+        let _ = posix.write_stderr_cstr("doomfire-stria: invalid arguments (use --help for usage)\n")
         return 2
     }
-    let has_seconds = sec_cfg.status > 0
-    let run_seconds = sec_cfg.seconds
+    let cfg = apply_env_defaults(cli_cfg)
+    if cfg.status != fire.CLI_OK {
+        return cfg.status
+    }
 
-    let sz = posix.get_term_size()
+    let sz = resolve_term_size()
     if !sz.ok {
-        posix.eprint_no_tty_size()
+        let _ = posix.write_stderr_cstr(
+            "doomfire-stria: standard output is not a terminal with a size (or set COLUMNS and LINES)\n",
+        )
         return 1
     }
 
     let cols = sz.cols
     let rows = sz.rows
     let fire_w = cols
-    let fire_h = rows * 2
-    let simd_mode = posix.use_simd()
+    let fire_h = rows * 2usize
+    let simd_mode = cfg.simd
+    let has_seconds = cfg.has_seconds
+    let run_seconds = cfg.seconds
+    let seed = if cfg.has_seed { cfg.seed } else { posix.clock_seed() }
+    var rng = fire.seed_rng(seed)
 
-    let tables = fire.build_sgr_tables()
-    let sgr_fg = Slice.as_view(tables.fg)
-    let sgr_bg = Slice.as_view(tables.bg)
-    var rng = fire.seed_rng(posix.read_seed())
-
-    // Pre-allocate contiguous byte buffers once via Stria Table columns.
+    // Pre-allocate contiguous byte buffers once via Vec[u8].
     // The frame loop performs zero heap allocations.
-    let cell_max = (2 * fire.SGR_MAX) + fire.PIXEL_LEN
-    let frame_max = fire.FRAME_START_LEN + (rows * ((cols * cell_max) + 1))
+    let cell_max = (2usize * fire.SGR_MAX) + fire.PIXEL_LEN
+    let frame_max = fire.FRAME_START_LEN + (rows * ((cols * cell_max) + 1usize))
     let out_cap = fire.STATUS_ROOM + frame_max + fire.SGR_MAX
     let fire_cap = fire_w * fire_h
 
     {
-        var out_tbl = fire.OutByte.new(out_cap)
-        for _ in 0..out_cap {
-            let _ = Table.push(inout out_tbl, fire.OutByte.{ b: 0 })
-        }
-        var fire_tbl = fire.OutByte.new(fire_cap)
-        for _ in 0..fire_cap {
-            let _ = Table.push(inout fire_tbl, fire.OutByte.{ b: 0 })
-        }
+        var out_vec = Vec.[u8].with_capacity(out_cap)
+        Vec.resize(inout out_vec, out_cap, 0u8)
+        var fire_vec = Vec.[u8].with_capacity(fire_cap)
+        Vec.resize(inout fire_vec, fire_cap, 0u8)
 
-        fire.init_fire_grid(fire_tbl.col.b, fire_w, fire_h)
+        fire.init_fire_grid(Vec.as_mut_slice(inout fire_vec), fire_w, fire_h)
 
         posix.install_signals()
 
         // Terminal setup sequence (exact match to doomfire.c).
         {
-            var setup_buf: view mut [u8] = out_tbl.col.b
-            let setup_len = fire.write_setup(inout setup_buf, 0)
-            let _ = posix.write_stdout(inout setup_buf, 0, setup_len)
+            var setup_buf = Vec.as_mut_slice(inout out_vec)
+            let setup_len = fire.write_setup(inout setup_buf, 0usize)
+            let _ = posix.write_stdout(Slice.sub(setup_buf, 0usize, setup_len))
         }
 
         let t_start = posix.now_ms()
-        var frames: u64 = 0
-        var sz_min: u64 = 0
-        var sz_max: u64 = 0
-        var sz_avg: u64 = 0
-        var prev = fire.Colors.{ hi: 0, lo: 0 }
-        var status_len: usize = 0
+        var frames: u64 = 0u64
+        var sz_min: u64 = 0u64
+        var sz_max: u64 = 0u64
+        var sz_avg: u64 = 0u64
+        var prev = fire.Colors.{ hi: 0u8, lo: 0u8 }
+        var status_len: usize = 0usize
         let frame_off = fire.STATUS_ROOM
-        var status_scratch = StatusScratch.{ ..zeroed }
+        var scratch = Scratch256.{ ..zeroed }
 
         loop {
             if posix.stop_requested() {
@@ -81,42 +155,39 @@ fn main() -> i32 {
             }
 
             if simd_mode {
-                fire.spread_fire_simd(fire_tbl.col.b, fire_w, fire_h, inout rng)
+                fire.spread_fire_simd(Vec.as_mut_slice(inout fire_vec), fire_w, fire_h, inout rng)
             } else {
-                fire.spread_fire(fire_tbl.col.b, fire_w, fire_h, inout rng)
+                fire.spread_fire(Vec.as_mut_slice(inout fire_vec), fire_w, fire_h, inout rng)
             }
 
-            let after_hdr = {
-                var hdr_buf: view mut [u8] = out_tbl.col.b
-                fire.write_frame_start(inout hdr_buf, frame_off)
+            let after_frame = {
+                var out_buf = Vec.as_mut_slice(inout out_vec)
+                let after_hdr = fire.write_frame_start(inout out_buf, frame_off)
+                fire.encode_frame(
+                    out_buf,
+                    after_hdr,
+                    Vec.as_slice(fire_vec),
+                    fire_w,
+                    fire_h,
+                    inout prev,
+                )
             }
-            let after_frame = fire.encode_frame(
-                out_tbl.col.b,
-                after_hdr,
-                Slice.as_view(fire_tbl.col.b),
-                fire_w,
-                fire_h,
-                sgr_fg,
-                sgr_bg,
-                inout prev,
-            )
             // DOOM-fire-zig counts the trailing newline in frame_len but omits it on write.
             let frame_len_sz = after_frame - frame_off
             let frame_len = u64.from(frame_len_sz)
             let write_off = frame_off - status_len
-            let write_len = status_len + (frame_len_sz - 1)
+            let write_len = status_len + (frame_len_sz - 1usize)
 
-            let write_ok = {
-                var wr_buf: view mut [u8] = out_tbl.col.b
-                posix.write_stdout(inout wr_buf, write_off, write_len)
-            }
+            let write_ok = posix.write_stdout(
+                Slice.sub(Vec.as_mut_slice(inout out_vec), write_off, write_off + write_len),
+            )
             if !write_ok {
                 break
             }
 
             let t_now = posix.now_ms()
-            frames = frames +% 1
-            if frames == 1 {
+            frames = frames +% 1u64
+            if frames == 1u64 {
                 sz_min = frame_len
                 sz_max = frame_len
                 sz_avg = frame_len
@@ -127,29 +198,34 @@ fn main() -> i32 {
                 if frame_len > sz_max {
                     sz_max = frame_len
                 }
-                sz_avg = ((sz_avg * (frames - 1)) / frames) + (frame_len / frames)
+                sz_avg = ((sz_avg * (frames - 1u64)) / frames) + (frame_len / frames)
             }
 
             let t_dur = f64.from(t_now - t_start) / 1000.0
             let fps = f64.from(frames) / t_dur
 
             if has_seconds and (run_seconds > 0.0) and (t_dur >= run_seconds) {
-                posix.write_result_json(frames, t_dur, cols, rows, sz_avg)
+                var json_slice = Slice.as_mut(inout scratch.data)
+                let jn = fire.format_result_json(inout json_slice, frames, t_dur, cols, rows, sz_avg)
+                posix.write_env_file("DOOMFIRE_RESULT", Slice.sub(json_slice, 0usize, jn))
                 break
             }
 
-            var st_slice = Slice.as_mut(inout status_scratch.data)
+            var st_slice = Slice.as_mut(inout scratch.data)
             let n = fire.format_status_line(inout st_slice, sz_min, sz_avg, sz_max, fps)
-            status_len = if n < fire.STATUS_ROOM { n } else { 0 }
+            status_len = if n < fire.STATUS_ROOM { n } else { 0usize }
             let st_start = frame_off - status_len
-            Slice.copy_at(inout out_tbl.col.b, st_start, status_scratch.data, 0, status_len)
+            var out_st = Vec.as_mut_slice(inout out_vec)
+            Slice.copy_at(inout out_st, st_start, scratch.data, 0usize, status_len)
         }
 
-        // Restore terminal state before dropping tables and re-raising any signal.
+        // Restore terminal state before dropping buffers and re-raising any signal.
         posix.reset_signal_count()
-        var restore_buf: view mut [u8] = out_tbl.col.b
-        let restore_len = fire.write_restore(inout restore_buf, 0)
-        let _ = posix.write_stdout(inout restore_buf, 0, restore_len)
+        {
+            var restore_buf = Vec.as_mut_slice(inout out_vec)
+            let restore_len = fire.write_restore(inout restore_buf, 0usize)
+            let _ = posix.write_stdout(Slice.sub(restore_buf, 0usize, restore_len))
+        }
     }
     posix.reraise_stop_signal()
     0

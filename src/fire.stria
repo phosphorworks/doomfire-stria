@@ -13,6 +13,10 @@ pub const FRAME_START_LEN: usize = 24
 pub const SETUP_LEN: usize = 76
 pub const RESTORE_LEN: usize = 25
 
+pub const CLI_OK: i32 = 0
+pub const CLI_HELP: i32 = 1
+pub const CLI_ERR: i32 = 2
+
 @flat @zero_pad
 pub struct RngState {
     s0: u64,
@@ -28,31 +32,96 @@ pub struct Sgr {
 }
 
 @flat @zero_pad
-pub struct SgrTables {
-    fg: [Sgr; 26],
-    bg: [Sgr; 26],
-}
-
-@flat @zero_pad
 pub struct Colors {
     hi: u8,
     lo: u8,
 }
 
-pub table OutByte {
-    b: u8,
+@flat @zero_pad
+pub struct RunOptions {
+    simd: bool,
+    has_seconds: bool,
+    seconds: f64,
+    has_seed: bool,
+    seed: u64,
+    status: i32,
 }
 
-static_assert(size_of.[RngState]() == 32)
-static_assert(size_of.[Sgr]() == 24)
-static_assert(size_of.[Colors]() == 2)
+// 26-color PlayStation DOOM fire palette in xterm 256-color indices, stored in .rodata.
+pub const PALETTE: [u8; 26] = [
+    0u8, 233u8, 234u8, 52u8, 53u8, 88u8, 89u8, 94u8, 95u8, 96u8, 130u8, 131u8, 132u8,
+    133u8, 172u8, 214u8, 215u8, 220u8, 220u8, 221u8, 3u8, 226u8, 227u8, 230u8, 195u8, 230u8,
+]
 
-pub fn palette_colors() -> [u8; 26] {
-    [
-        0,   233, 234, 52,  53,  88,  89,  94,  95,  96,  130, 131, 132,
-        133, 172, 214, 215, 220, 220, 221, 3,   226, 227, 230, 195, 230,
-    ]
-}
+// Pre-encoded 16-byte padded SGR foreground sequences (`\x1b[38;5;<N>m`) in .rodata.
+pub const SGR_FG: [Sgr; 26] = [
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '0', 'm', 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 9usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '2', '3', '3', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '2', '3', '4', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '5', '2', 'm', 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 10usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '5', '3', 'm', 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 10usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '8', '8', 'm', 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 10usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '8', '9', 'm', 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 10usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '9', '4', 'm', 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 10usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '9', '5', 'm', 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 10usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '9', '6', 'm', 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 10usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '1', '3', '0', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '1', '3', '1', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '1', '3', '2', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '1', '3', '3', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '1', '7', '2', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '2', '1', '4', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '2', '1', '5', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '2', '2', '0', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '2', '2', '0', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '2', '2', '1', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '3', 'm', 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 9usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '2', '2', '6', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '2', '2', '7', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '2', '3', '0', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '1', '9', '5', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '3', '8', ';', '5', ';', '2', '3', '0', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+]
+
+// Pre-encoded 16-byte padded SGR background sequences (`\x1b[48;5;<N>m`) in .rodata.
+pub const SGR_BG: [Sgr; 26] = [
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '0', 'm', 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 9usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '2', '3', '3', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '2', '3', '4', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '5', '2', 'm', 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 10usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '5', '3', 'm', 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 10usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '8', '8', 'm', 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 10usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '8', '9', 'm', 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 10usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '9', '4', 'm', 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 10usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '9', '5', 'm', 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 10usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '9', '6', 'm', 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 10usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '1', '3', '0', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '1', '3', '1', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '1', '3', '2', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '1', '3', '3', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '1', '7', '2', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '2', '1', '4', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '2', '1', '5', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '2', '2', '0', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '2', '2', '0', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '2', '2', '1', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '3', 'm', 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 9usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '2', '2', '6', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '2', '2', '7', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '2', '3', '0', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '1', '9', '5', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+    Sgr.{ text: [0x1bu8, '[', '4', '8', ';', '5', ';', '2', '3', '0', 'm', 0u8, 0u8, 0u8, 0u8, 0u8], len: 11usize },
+]
+
+pub const PIXEL_BYTES: [u8; 3] = [0xe2u8, 0x96u8, 0x80u8]
+
+static_assert(size_of.[RngState]() == 32usize)
+static_assert(size_of.[Sgr]() == 24usize)
+static_assert(size_of.[Colors]() == 2usize)
+static_assert(PALETTE[0usize] == 0u8)
+static_assert(PALETTE[25usize] == 230u8)
+static_assert(SGR_FG[0usize].len == 9usize)
+static_assert(SGR_BG[25usize].len == 11usize)
 
 pub fn splitmix64(inout s: u64) -> u64 {
     s = s +% 0x9e3779b97f4a7c15
@@ -94,7 +163,7 @@ pub fn rand4(inout rng: RngState) -> u8 {
 
 pub fn make_sgr(layer: u8, color: u8) -> Sgr {
     var sgr = Sgr.{ ..zeroed }
-    sgr.text[0] = '\x1b'
+    sgr.text[0] = 0x1bu8
     sgr.text[1] = '['
     sgr.text[2] = '0' + (layer / 10)
     sgr.text[3] = '0' + (layer % 10)
@@ -123,16 +192,6 @@ pub fn make_sgr(layer: u8, color: u8) -> Sgr {
     sgr
 }
 
-pub fn build_sgr_tables() -> SgrTables {
-    let pal = palette_colors()
-    var tables = SgrTables.{ ..zeroed }
-    for i in 0..FIRE_COLORS {
-        tables.fg[i] = make_sgr(38, pal[i])
-        tables.bg[i] = make_sgr(48, pal[i])
-    }
-    tables
-}
-
 pub fn init_fire_grid(fire: view mut [u8], width: usize, height: usize) {
     let total = width *% height
     assert(total <= Slice.len(fire))
@@ -145,10 +204,8 @@ pub fn init_fire_grid(fire: view mut [u8], width: usize, height: usize) {
     }
 }
 
-// One step of the fire, matching doomfire.c and DOOM-fire-zig byte-for-byte:
-// column-major order, flame drift (1 - r), decay (r & 1).
-// Taking `fire` by value keeps the slice header in registers so byte writes
-// cannot alias `f.data` or `f.len`.
+// Advances the fire one step in column-major order, matching doomfire.c byte-for-byte.
+// Passing `fire` by value keeps the slice header in registers.
 pub fn spread_fire(fire: view mut [u8], width: usize, height: usize, inout rng: RngState) {
     var f = fire
     let total = width *% height
@@ -175,7 +232,7 @@ pub fn spread_fire(fire: view mut [u8], width: usize, height: usize, inout rng: 
     rng = rstate
 }
 
-// Propagates fire with u8x16 saturating subtraction across 16 pixels per step.
+// Advances the fire with u8x16 saturating subtraction (`-|`) across 16 pixels per step.
 // Each lane applies an independent 50% decay and each chunk drifts by [-2, +1].
 pub fn spread_fire_simd(fire: view mut [u8], width: usize, height: usize, inout rng: RngState) {
     var f = fire
@@ -231,7 +288,7 @@ pub fn spread_fire_simd(fire: view mut [u8], width: usize, height: usize, inout 
                 break
             }
             let heat = u8x16.load(f, s)
-            let cooled = vec.max(heat, decay) -% decay
+            let cooled = heat -| decay
             u8x16.store(inout f, d, cooled)
             x = x +% 16
         }
@@ -282,25 +339,21 @@ pub fn write_frame_start(inout dst: view mut [u8], pos: usize) -> usize {
 }
 
 // Encodes all rows of a frame starting at `start` into `out` using delta SGR
-// sequences and upper half blocks (U+2580). Keeping `dst` as a local value
-// keeps its slice header in registers so byte writes cannot alias `dst.len`.
+// sequences from `.rodata` and upper half blocks (U+2580).
 pub fn encode_frame(
     out: view mut [u8],
     start: usize,
     fire: view [u8],
     width: usize,
     height: usize,
-    sgr_fg: view [Sgr],
-    sgr_bg: view [Sgr],
     inout prev: Colors,
 ) -> usize {
     assert((width *% height) <= Slice.len(fire))
     assert((height & 1) == 0)
-    assert(Slice.len(sgr_fg) == FIRE_COLORS)
-    assert(Slice.len(sgr_bg) == FIRE_COLORS)
 
     var dst = out
     let out_len = Slice.len(dst)
+    let pixel = Slice.as_view(PIXEL_BYTES)
     var pos = start
     var prev_hi = prev.hi
     var prev_lo = prev.lo
@@ -321,7 +374,7 @@ pub fn encode_frame(
                 if (out_len < SGR_MAX) or (pos > (out_len - SGR_MAX)) {
                     break
                 }
-                let s = sgr_bg[usize.from(lo)]
+                let s = SGR_BG[usize.from(lo)]
                 Slice.copy_at(inout dst, pos, s.text, 0, SGR_MAX)
                 pos = pos +% s.len
             }
@@ -329,14 +382,14 @@ pub fn encode_frame(
                 if (out_len < SGR_MAX) or (pos > (out_len - SGR_MAX)) {
                     break
                 }
-                let s = sgr_fg[usize.from(hi)]
+                let s = SGR_FG[usize.from(hi)]
                 Slice.copy_at(inout dst, pos, s.text, 0, SGR_MAX)
                 pos = pos +% s.len
             }
             if (out_len < PIXEL_LEN) or (pos > (out_len - PIXEL_LEN)) {
                 break
             }
-            Slice.copy_at(inout dst, pos, "\xe2\x96\x80", 0, PIXEL_LEN)
+            Slice.copy_at(inout dst, pos, pixel, 0, PIXEL_LEN)
             pos = pos +% PIXEL_LEN
             prev_hi = hi
             prev_lo = lo
@@ -418,6 +471,25 @@ fn append_fps(inout dst: view mut [u8], pos: usize, fps: f64) -> usize {
     p
 }
 
+fn append_fixed3(inout dst: view mut [u8], pos: usize, val: f64) -> usize {
+    if (val != val) or (val < 0.0) {
+        return write_slice_at(inout dst, pos, "0.000")
+    }
+    let thousandths = u64.from(f64.to_i64_sat(val * 1000.0 + 0.5))
+    let whole = thousandths / 1000
+    let frac = thousandths % 1000
+    var p = append_u64(inout dst, pos, whole)
+    let dst_len = Slice.len(dst)
+    if (dst_len >= 4) and (p <= (dst_len - 4)) {
+        dst[p] = '.'
+        dst[p +% 1] = '0' + u8.trunc(frac / 100)
+        dst[p +% 2] = '0' + u8.trunc((frac / 10) % 10)
+        dst[p +% 3] = '0' + u8.trunc(frac % 10)
+        p = p +% 4
+    }
+    p
+}
+
 // Formats `\x1b[38;5;0mmem: MIN min / AVG avg / MAX max [ FPS fps ]` into `dst`.
 pub fn format_status_line(
     inout dst: view mut [u8],
@@ -436,6 +508,257 @@ pub fn format_status_line(
     p = append_fps(inout dst, p, fps)
     p = write_slice_at(inout dst, p, " fps ]")
     p
+}
+
+// Formats `{"frames": N, "seconds": S.SSS, "cols": C, "rows": R, "bytes_avg": B}\n`.
+pub fn format_result_json(
+    inout dst: view mut [u8],
+    frames: u64,
+    seconds: f64,
+    cols: usize,
+    rows: usize,
+    bytes_avg: u64,
+) -> usize {
+    var p = write_slice_at(inout dst, 0, "{\"frames\": ")
+    p = append_u64(inout dst, p, frames)
+    p = write_slice_at(inout dst, p, ", \"seconds\": ")
+    p = append_fixed3(inout dst, p, seconds)
+    p = write_slice_at(inout dst, p, ", \"cols\": ")
+    p = append_u64(inout dst, p, u64.from(cols))
+    p = write_slice_at(inout dst, p, ", \"rows\": ")
+    p = append_u64(inout dst, p, u64.from(rows))
+    p = write_slice_at(inout dst, p, ", \"bytes_avg\": ")
+    p = append_u64(inout dst, p, bytes_avg)
+    p = write_slice_at(inout dst, p, "}\n")
+    p
+}
+
+fn is_ascii_space(c: u8) -> bool {
+    (c == ' ') or (c == '\t') or (c == '\n') or (c == '\r')
+}
+
+// Parses a positive terminal dimension in [1, 4096], returning 0 on invalid input.
+pub fn parse_dim_usize(s: view [u8]) -> usize {
+    let n = Slice.len(s)
+    if n == 0usize {
+        return 0usize
+    }
+    var acc: usize = 0usize
+    for i in 0usize..n {
+        let c = s[i]
+        if (c < '0') or (c > '9') {
+            return 0usize
+        }
+        acc = (acc *% 10usize) +% usize.from(c - '0')
+        if acc > 4096usize {
+            return 0usize
+        }
+    }
+    acc
+}
+
+// Parses an unsigned 64-bit seed in decimal, `0x` hex, or `0` octal (matching strtoull base 0).
+pub fn parse_seed_u64(s: view [u8]) -> u64 {
+    let n = Slice.len(s)
+    var i: usize = 0usize
+    loop {
+        if (i >= n) or !is_ascii_space(s[i]) {
+            break
+        }
+        i = i +% 1usize
+    }
+    if i >= n {
+        return 0u64
+    }
+    if s[i] == '+' {
+        i = i +% 1usize
+    }
+    var base: u64 = 10u64
+    if ((i +% 1usize) < n) and (s[i] == '0') and ((s[i +% 1usize] == 'x') or (s[i +% 1usize] == 'X')) {
+        base = 16u64
+        i = i +% 2usize
+    } else if (i < n) and (s[i] == '0') {
+        base = 8u64
+    }
+    var acc: u64 = 0u64
+    loop {
+        if i >= n {
+            break
+        }
+        let c = s[i]
+        var d: u64 = 99u64
+        if (c >= '0') and (c <= '9') {
+            d = u64.from(c - '0')
+        } else if (c >= 'a') and (c <= 'f') {
+            d = 10u64 +% u64.from(c - 'a')
+        } else if (c >= 'A') and (c <= 'F') {
+            d = 10u64 +% u64.from(c - 'A')
+        }
+        if d >= base {
+            break
+        }
+        acc = (acc *% base) +% d
+        i = i +% 1usize
+    }
+    acc
+}
+
+// Parses a non-negative finite decimal duration in seconds.
+pub fn parse_seconds_f64(s: view [u8]) -> Option[f64] {
+    let n = Slice.len(s)
+    var i: usize = 0usize
+    loop {
+        if (i >= n) or !is_ascii_space(s[i]) {
+            break
+        }
+        i = i +% 1usize
+    }
+    if i >= n {
+        return Option.[f64].None
+    }
+    if s[i] == '+' {
+        i = i +% 1usize
+    } else if s[i] == '-' {
+        return Option.[f64].None
+    }
+    var val: f64 = 0.0
+    var has_digit = false
+    loop {
+        if i >= n {
+            break
+        }
+        let c = s[i]
+        if (c < '0') or (c > '9') {
+            break
+        }
+        has_digit = true
+        val = (val * 10.0) + f64.from(c - '0')
+        i = i +% 1usize
+    }
+    if (i < n) and (s[i] == '.') {
+        i = i +% 1usize
+        var scale: f64 = 0.1
+        loop {
+            if i >= n {
+                break
+            }
+            let c = s[i]
+            if (c < '0') or (c > '9') {
+                break
+            }
+            has_digit = true
+            val = val + (f64.from(c - '0') * scale)
+            scale = scale * 0.1
+            i = i +% 1usize
+        }
+    }
+    if !has_digit {
+        return Option.[f64].None
+    }
+    if (i < n) and ((s[i] == 'e') or (s[i] == 'E')) {
+        i = i +% 1usize
+        var exp_neg = false
+        if (i < n) and (s[i] == '-') {
+            exp_neg = true
+            i = i +% 1usize
+        } else if (i < n) and (s[i] == '+') {
+            i = i +% 1usize
+        }
+        var exp_digits = false
+        var exp_val: i32 = 0
+        loop {
+            if i >= n {
+                break
+            }
+            let c = s[i]
+            if (c < '0') or (c > '9') {
+                break
+            }
+            exp_digits = true
+            if exp_val < 1000 {
+                exp_val = (exp_val * 10) + i32.from(c - '0')
+            }
+            i = i +% 1usize
+        }
+        if !exp_digits {
+            return Option.[f64].None
+        }
+        if exp_val > 308 {
+            if exp_neg {
+                val = 0.0
+            } else {
+                return Option.[f64].None
+            }
+        } else {
+            for _ in 0..exp_val {
+                if exp_neg {
+                    val = val * 0.1
+                } else {
+                    val = val * 10.0
+                }
+            }
+        }
+    }
+    if i != n {
+        return Option.[f64].None
+    }
+    if (val != val) or (val < 0.0) or (val > 1.0e308) {
+        return Option.[f64].None
+    }
+    Option.[f64].Some(val)
+}
+
+// Parses optional CLI flags (`--help`, `--simd`, `--seconds N`, `--seed N`) over env defaults.
+pub fn parse_cli_args(args: view [Str], base: RunOptions) -> RunOptions {
+    var cfg = base
+    let n = Slice.len(args)
+    var i: usize = 1usize
+    loop {
+        if i >= n {
+            break
+        }
+        let arg = args[i]
+        if (arg == "-h") or (arg == "--help") {
+            cfg.status = CLI_HELP
+            return cfg
+        }
+        if arg == "--simd" {
+            cfg.simd = true
+            i = i +% 1usize
+            continue
+        }
+        if arg == "--seconds" {
+            if (i +% 1usize) >= n {
+                cfg.status = CLI_ERR
+                return cfg
+            }
+            match parse_seconds_f64(args[i +% 1usize]) {
+                .Some(v) => {
+                    cfg.has_seconds = true
+                    cfg.seconds = v
+                },
+                .None => {
+                    cfg.status = CLI_ERR
+                    return cfg
+                },
+            }
+            i = i +% 2usize
+            continue
+        }
+        if arg == "--seed" {
+            if ((i +% 1usize) >= n) or (Slice.len(args[i +% 1usize]) == 0usize) {
+                cfg.status = CLI_ERR
+                return cfg
+            }
+            cfg.has_seed = true
+            cfg.seed = parse_seed_u64(args[i +% 1usize])
+            i = i +% 2usize
+            continue
+        }
+        cfg.status = CLI_ERR
+        return cfg
+    }
+    cfg
 }
 
 test "splitmix64 and xoshiro256++ vectors" {
@@ -459,117 +782,168 @@ test "splitmix64 and xoshiro256++ vectors" {
     assert(r1 <= 3)
 }
 
-test "sgr table encoding" {
-    let tables = build_sgr_tables()
-    let fg0 = tables.fg[0]
-    assert(fg0.len == 9)
-    assert(Slice.sub(Slice.as_view(fg0.text), 0, fg0.len) == "\x1b[38;5;0m")
+test "const sgr tables match palette" {
+    for i in 0usize..FIRE_COLORS {
+        let fg = make_sgr(38u8, PALETTE[i])
+        let bg = make_sgr(48u8, PALETTE[i])
+        assert(SGR_FG[i] == fg)
+        assert(SGR_BG[i] == bg)
+    }
+    let fg0 = SGR_FG[0usize]
+    assert(fg0.len == 9usize)
+    assert(Slice.sub(Slice.as_view(fg0.text), 0usize, fg0.len) == "\x1b[38;5;0m")
 
-    let bg1 = tables.bg[1]
-    assert(bg1.len == 11)
-    assert(Slice.sub(Slice.as_view(bg1.text), 0, bg1.len) == "\x1b[48;5;233m")
+    let bg1 = SGR_BG[1usize]
+    assert(bg1.len == 11usize)
+    assert(Slice.sub(Slice.as_view(bg1.text), 0usize, bg1.len) == "\x1b[48;5;233m")
 
-    let fg3 = tables.fg[3]
-    assert(fg3.len == 10)
-    assert(Slice.sub(Slice.as_view(fg3.text), 0, fg3.len) == "\x1b[38;5;52m")
+    let fg3 = SGR_FG[3usize]
+    assert(fg3.len == 10usize)
+    assert(Slice.sub(Slice.as_view(fg3.text), 0usize, fg3.len) == "\x1b[38;5;52m")
 
-    let bg25 = tables.bg[25]
-    assert(bg25.len == 11)
-    assert(Slice.sub(Slice.as_view(bg25.text), 0, bg25.len) == "\x1b[48;5;230m")
+    let bg25 = SGR_BG[25usize]
+    assert(bg25.len == 11usize)
+    assert(Slice.sub(Slice.as_view(bg25.text), 0usize, bg25.len) == "\x1b[48;5;230m")
 }
 
 test "spread_fire scalar propagation" {
-    var grid_tbl = OutByte.new(32)
-    for _ in 0..32 {
-        let _ = Table.push(inout grid_tbl, OutByte.{ b: 0 })
-    }
-    init_fire_grid(grid_tbl.col.b, 8, 4)
-    for x in 0usize..8 {
-        assert(grid_tbl.col.b[24 +% x] == FIRE_WHITE)
-        assert(grid_tbl.col.b[x] == 0)
+    var grid = Vec.[u8].with_capacity(32usize)
+    Vec.resize(inout grid, 32usize, 0u8)
+    init_fire_grid(Vec.as_mut_slice(inout grid), 8usize, 4usize)
+    for x in 0usize..8usize {
+        assert(grid[24usize +% x] == FIRE_WHITE)
+        assert(grid[x] == 0u8)
     }
 
     var rng = seed_rng(42)
-    spread_fire(grid_tbl.col.b, 8, 4, inout rng)
+    spread_fire(Vec.as_mut_slice(inout grid), 8usize, 4usize, inout rng)
 
     // Bottom source row stays FIRE_WHITE and row above receives heat.
-    var heat_sum: usize = 0
-    for x in 0usize..8 {
-        assert(grid_tbl.col.b[24 +% x] == FIRE_WHITE)
-        assert(grid_tbl.col.b[16 +% x] <= FIRE_WHITE)
-        heat_sum = heat_sum +% usize.from(grid_tbl.col.b[16 +% x])
+    var heat_sum: usize = 0usize
+    for x in 0usize..8usize {
+        assert(grid[24usize +% x] == FIRE_WHITE)
+        assert(grid[16usize +% x] <= FIRE_WHITE)
+        heat_sum = heat_sum +% usize.from(grid[16usize +% x])
     }
-    assert(heat_sum > 0)
+    assert(heat_sum > 0usize)
 }
 
 test "spread_fire_simd cooling and bounds" {
-    let w: usize = 40
-    let h: usize = 8
+    let w: usize = 40usize
+    let h: usize = 8usize
     let n = w *% h
-    var grid_tbl = OutByte.new(n)
-    for _ in 0..n {
-        let _ = Table.push(inout grid_tbl, OutByte.{ b: 0 })
-    }
-    init_fire_grid(grid_tbl.col.b, w, h)
+    var grid = Vec.[u8].with_capacity(n)
+    Vec.resize(inout grid, n, 0u8)
+    init_fire_grid(Vec.as_mut_slice(inout grid), w, h)
 
     var rng = seed_rng(42)
     for _ in 0..12 {
-        spread_fire_simd(grid_tbl.col.b, w, h, inout rng)
+        spread_fire_simd(Vec.as_mut_slice(inout grid), w, h, inout rng)
     }
 
     // Bottom row stays FIRE_WHITE. Every pixel stays in [0, FIRE_WHITE] as fire rises.
-    let last_row = (h - 1) *% w
-    for x in 0..w {
-        assert(grid_tbl.col.b[last_row +% x] == FIRE_WHITE)
+    let last_row = (h - 1usize) *% w
+    for x in 0usize..w {
+        assert(grid[last_row +% x] == FIRE_WHITE)
     }
-    var upper_heat: usize = 0
-    for i in 0..last_row {
-        assert(grid_tbl.col.b[i] <= FIRE_WHITE)
-        upper_heat = upper_heat +% usize.from(grid_tbl.col.b[i])
+    var upper_heat: usize = 0usize
+    for i in 0usize..last_row {
+        assert(grid[i] <= FIRE_WHITE)
+        upper_heat = upper_heat +% usize.from(grid[i])
     }
-    assert(upper_heat > 0)
+    assert(upper_heat > 0usize)
 
-    // Direct u8x16 saturating subtraction never underflows and matches max(a, b) -% b.
-    let v = u8x16.splat(0) -| u8x16.splat(1)
-    let v2 = vec.max(u8x16.splat(0), u8x16.splat(1)) -% u8x16.splat(1)
-    assert(vec.sum(v) == 0)
-    assert(v == v2)
+    // Direct u8x16 saturating subtraction never underflows.
+    let v = u8x16.splat(0u8) -| u8x16.splat(1u8)
+    assert(vec.sum(v) == 0u8)
+    let v2 = u8x16.splat(25u8) -| u8x16.splat(1u8)
+    assert(v2[0usize] == 24u8)
+    assert(v2[15usize] == 24u8)
 }
 
-test "encode_frame and format_status_line" {
-    let tables = build_sgr_tables()
-    var fire_arr: [u8; 4] = [0, 25, 1, 25]
+test "encode_frame status line and result json" {
+    var fire_arr: [u8; 4] = [0u8, 25u8, 1u8, 25u8]
     var out_buf = Scratch256.{ ..zeroed }
     var out = Slice.as_mut(inout out_buf.data)
-    var prev = Colors.{ hi: 0, lo: 0 }
+    var prev = Colors.{ hi: 0u8, lo: 0u8 }
 
-    let start = write_frame_start(inout out, 0)
+    let start = write_frame_start(inout out, 0usize)
     assert(start == FRAME_START_LEN)
     let end = encode_frame(
         Slice.as_mut(inout out_buf.data),
         start,
         Slice.as_view(fire_arr),
-        2,
-        2,
-        Slice.as_view(tables.fg),
-        Slice.as_view(tables.bg),
+        2usize,
+        2usize,
         inout prev,
     )
-    assert(prev.hi == 25)
-    assert(prev.lo == 25)
+    assert(prev.hi == 25u8)
+    assert(prev.lo == 25u8)
 
     // Cell 0: hi=0 (matches prev_hi=0), lo=1 (emits bg[1]=48;5;233m), then pixel.
     // Cell 1: hi=25 (emits fg[25]=38;5;230m), lo=25 (emits bg[25]=48;5;230m), then pixel.
     // Plus trailing '\n'.
     let expected: view [u8] =
         "\x1b[1;1H\x1b[48;5;0m\x1b[38;5;0m\x1b[48;5;233m\xe2\x96\x80\x1b[48;5;230m\x1b[38;5;230m\xe2\x96\x80\n"
-    assert(Slice.sub(Slice.as_view(out_buf.data), 0, end) == expected)
+    assert(Slice.sub(Slice.as_view(out_buf.data), 0usize, end) == expected)
 
     var st_buf = Scratch256.{ ..zeroed }
     var st = Slice.as_mut(inout st_buf.data)
-    let sn = format_status_line(inout st, 100, 150, 200, 1234.564)
-    assert(Slice.sub(Slice.as_view(st), 0, sn) == "\x1b[38;5;0mmem: 100 min / 150 avg / 200 max [ 1234.56 fps ]")
+    let sn = format_status_line(inout st, 100u64, 150u64, 200u64, 1234.564)
+    assert(Slice.sub(Slice.as_view(st), 0usize, sn) == "\x1b[38;5;0mmem: 100 min / 150 avg / 200 max [ 1234.56 fps ]")
 
-    let sn_inf = format_status_line(inout st, 10, 10, 10, 1.0 / 0.0)
-    assert(Slice.sub(Slice.as_view(st), 0, sn_inf) == "\x1b[38;5;0mmem: 10 min / 10 avg / 10 max [ inf fps ]")
+    let sn_inf = format_status_line(inout st, 10u64, 10u64, 10u64, 1.0 / 0.0)
+    assert(Slice.sub(Slice.as_view(st), 0usize, sn_inf) == "\x1b[38;5;0mmem: 10 min / 10 avg / 10 max [ inf fps ]")
+
+    let jn = format_result_json(inout st, 1234u64, 3.005, 120usize, 40usize, 42000u64)
+    assert(
+        Slice.sub(Slice.as_view(st), 0usize, jn)
+            == "{\"frames\": 1234, \"seconds\": 3.005, \"cols\": 120, \"rows\": 40, \"bytes_avg\": 42000}\n",
+    )
+}
+
+test "parsers and cli flags" {
+    assert(parse_dim_usize("120") == 120usize)
+    assert(parse_dim_usize("4096") == 4096usize)
+    assert(parse_dim_usize("4097") == 0usize)
+    assert(parse_dim_usize("") == 0usize)
+    assert(parse_dim_usize("12x") == 0usize)
+
+    assert(parse_seed_u64("42") == 42u64)
+    assert(parse_seed_u64("0x2a") == 42u64)
+    assert(parse_seed_u64("052") == 42u64)
+    assert(parse_seed_u64("  99") == 99u64)
+
+    match parse_seconds_f64("0.25") {
+        .Some(v) => assert((v > 0.249) and (v < 0.251)),
+        .None => assert(false),
+    }
+    match parse_seconds_f64("1.5e1") {
+        .Some(v) => assert((v > 14.99) and (v < 15.01)),
+        .None => assert(false),
+    }
+    match parse_seconds_f64("-1") {
+        .Some(_) => assert(false),
+        .None => assert(true),
+    }
+    match parse_seconds_f64("bad") {
+        .Some(_) => assert(false),
+        .None => assert(true),
+    }
+
+    let base = RunOptions.{ ..zeroed }
+    let argv: [Str; 6] = ["doomfire-stria", "--simd", "--seconds", "2.5", "--seed", "0x2a"]
+    let parsed = parse_cli_args(Slice.as_view(argv), base)
+    assert(parsed.status == CLI_OK)
+    assert(parsed.simd)
+    assert(parsed.has_seconds)
+    assert((parsed.seconds > 2.49) and (parsed.seconds < 2.51))
+    assert(parsed.has_seed)
+    assert(parsed.seed == 42u64)
+
+    let help_argv: [Str; 2] = ["doomfire-stria", "--help"]
+    assert(parse_cli_args(Slice.as_view(help_argv), base).status == CLI_HELP)
+
+    let bad_argv: [Str; 2] = ["doomfire-stria", "--unknown"]
+    assert(parse_cli_args(Slice.as_view(bad_argv), base).status == CLI_ERR)
 }
