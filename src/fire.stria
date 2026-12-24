@@ -4,14 +4,14 @@
 
 module fire
 
-pub const FIRE_COLORS: usize = 26usize
-pub const FIRE_WHITE: u8 = 25u8
-pub const SGR_MAX: usize = 16usize
-pub const STATUS_ROOM: usize = 256usize
-pub const PIXEL_LEN: usize = 3usize
-pub const FRAME_START_LEN: usize = 24usize
-pub const SETUP_LEN: usize = 76usize
-pub const RESTORE_LEN: usize = 25usize
+pub const FIRE_COLORS: usize = 26
+pub const FIRE_WHITE: u8 = 25
+pub const SGR_MAX: usize = 16
+pub const STATUS_ROOM: usize = 256
+pub const PIXEL_LEN: usize = 3
+pub const FRAME_START_LEN: usize = 24
+pub const SETUP_LEN: usize = 76
+pub const RESTORE_LEN: usize = 25
 
 @flat @zero_pad
 pub struct RngState {
@@ -43,23 +43,23 @@ pub table OutByte {
     b: u8,
 }
 
-static_assert(size_of.[RngState]() == 32usize)
-static_assert(size_of.[Sgr]() == 24usize)
-static_assert(size_of.[Colors]() == 2usize)
+static_assert(size_of.[RngState]() == 32)
+static_assert(size_of.[Sgr]() == 24)
+static_assert(size_of.[Colors]() == 2)
 
 pub fn palette_colors() -> [u8; 26] {
     [
-        0u8,   233u8, 234u8, 52u8,  53u8,  88u8,  89u8,  94u8,  95u8,  96u8,  130u8, 131u8, 132u8,
-        133u8, 172u8, 214u8, 215u8, 220u8, 220u8, 221u8, 3u8,   226u8, 227u8, 230u8, 195u8, 230u8,
+        0,   233, 234, 52,  53,  88,  89,  94,  95,  96,  130, 131, 132,
+        133, 172, 214, 215, 220, 220, 221, 3,   226, 227, 230, 195, 230,
     ]
 }
 
 pub fn splitmix64(inout s: u64) -> u64 {
-    s = s +% 0x9e3779b97f4a7c15u64
+    s = s +% 0x9e3779b97f4a7c15
     var z = s
-    z = (z ^ (z >> 30u32)) *% 0xbf58476d1ce4e5b9u64
-    z = (z ^ (z >> 27u32)) *% 0x94d049bb133111ebu64
-    z ^ (z >> 31u32)
+    z = (z ^ (z >> 30)) *% 0xbf58476d1ce4e5b9
+    z = (z ^ (z >> 27)) *% 0x94d049bb133111eb
+    z ^ (z >> 31)
 }
 
 pub fn seed_rng(seed_in: u64) -> RngState {
@@ -72,245 +72,168 @@ pub fn seed_rng(seed_in: u64) -> RngState {
 }
 
 fn rotl64(x: u64, k: u32) -> u64 {
-    (x << k) | (x >> (64u32 - k))
+    (x << k) | (x >> (64 - k))
 }
 
 pub fn xoshiro_next(inout rng: RngState) -> u64 {
-    let r = rotl64(rng.s0 +% rng.s3, 23u32) +% rng.s0
-    let t = rng.s1 << 17u32
+    let r = rotl64(rng.s0 +% rng.s3, 23) +% rng.s0
+    let t = rng.s1 << 17
     rng.s2 = rng.s2 ^ rng.s0
     rng.s3 = rng.s3 ^ rng.s1
     rng.s1 = rng.s1 ^ rng.s2
     rng.s0 = rng.s0 ^ rng.s3
     rng.s2 = rng.s2 ^ t
-    rng.s3 = rotl64(rng.s3, 45u32)
+    rng.s3 = rotl64(rng.s3, 45)
     r
 }
 
 // Matches Zig std.Random.DefaultPrng.intRangeAtMost(u8, 0, 3) and doomfire.c.
 pub fn rand4(inout rng: RngState) -> u8 {
-    u8.trunc((xoshiro_next(inout rng) & 0xffu64) >> 6u32)
+    u8.trunc((xoshiro_next(inout rng) & 0xff) >> 6)
 }
 
 pub fn make_sgr(layer: u8, color: u8) -> Sgr {
     var sgr = Sgr.{ ..zeroed }
-    sgr.text[0usize] = '\x1b'
-    sgr.text[1usize] = '['
-    sgr.text[2usize] = '0' + (layer / 10u8)
-    sgr.text[3usize] = '0' + (layer % 10u8)
-    sgr.text[4usize] = ';'
-    sgr.text[5usize] = '5'
-    sgr.text[6usize] = ';'
-    var pos: usize = 7usize
-    if color >= 100u8 {
-        sgr.text[pos] = '0' + (color / 100u8)
-        pos = pos +% 1usize
-        sgr.text[pos] = '0' + ((color / 10u8) % 10u8)
-        pos = pos +% 1usize
-        sgr.text[pos] = '0' + (color % 10u8)
-        pos = pos +% 1usize
-    } else if color >= 10u8 {
-        sgr.text[pos] = '0' + (color / 10u8)
-        pos = pos +% 1usize
-        sgr.text[pos] = '0' + (color % 10u8)
-        pos = pos +% 1usize
+    sgr.text[0] = '\x1b'
+    sgr.text[1] = '['
+    sgr.text[2] = '0' + (layer / 10)
+    sgr.text[3] = '0' + (layer % 10)
+    sgr.text[4] = ';'
+    sgr.text[5] = '5'
+    sgr.text[6] = ';'
+    var pos: usize = 7
+    if color >= 100 {
+        sgr.text[pos] = '0' + (color / 100)
+        pos = pos +% 1
+        sgr.text[pos] = '0' + ((color / 10) % 10)
+        pos = pos +% 1
+        sgr.text[pos] = '0' + (color % 10)
+        pos = pos +% 1
+    } else if color >= 10 {
+        sgr.text[pos] = '0' + (color / 10)
+        pos = pos +% 1
+        sgr.text[pos] = '0' + (color % 10)
+        pos = pos +% 1
     } else {
         sgr.text[pos] = '0' + color
-        pos = pos +% 1usize
+        pos = pos +% 1
     }
     sgr.text[pos] = 'm'
-    sgr.len = pos +% 1usize
+    sgr.len = pos +% 1
     sgr
 }
 
 pub fn build_sgr_tables() -> SgrTables {
     let pal = palette_colors()
     var tables = SgrTables.{ ..zeroed }
-    for i in 0usize..FIRE_COLORS {
-        tables.fg[i] = make_sgr(38u8, pal[i])
-        tables.bg[i] = make_sgr(48u8, pal[i])
+    for i in 0..FIRE_COLORS {
+        tables.fg[i] = make_sgr(38, pal[i])
+        tables.bg[i] = make_sgr(48, pal[i])
     }
     tables
 }
 
-pub fn init_fire_grid(inout fire: view mut [u8], width: usize, height: usize) {
+pub fn init_fire_grid(fire: view mut [u8], width: usize, height: usize) {
     let total = width *% height
     assert(total <= Slice.len(fire))
-    for i in 0usize..total {
-        fire[i] = 0u8
-    }
-    if height > 0usize {
-        let base = (height -% 1usize) *% width
-        for x in 0usize..width {
-            fire[base +% x] = FIRE_WHITE
-        }
+    var grid = Slice.sub(fire, 0, total)
+    Slice.fill(inout grid, 0)
+    if height > 0 {
+        let base = (height - 1) *% width
+        var bottom = Slice.sub(grid, base, total)
+        Slice.fill(inout bottom, FIRE_WHITE)
     }
 }
 
 // One step of the fire, matching doomfire.c and DOOM-fire-zig byte-for-byte:
 // column-major order, flame drift (1 - r), decay (r & 1).
-pub fn spread_fire(inout fire: view mut [u8], width: usize, height: usize, inout rng: RngState) {
+// Taking `fire` by value keeps the slice header in registers so byte writes
+// cannot alias `f.data` or `f.len`.
+pub fn spread_fire(fire: view mut [u8], width: usize, height: usize, inout rng: RngState) {
+    var f = fire
     let total = width *% height
-    assert(total <= Slice.len(fire))
-    var s0 = rng.s0
-    var s1 = rng.s1
-    var s2 = rng.s2
-    var s3 = rng.s3
-    for x in 0usize..width {
+    assert(total <= Slice.len(f))
+    var rstate = rng
+    for x in 0..width {
         var idx = x
-        for _ in 0usize..height {
-            let px = fire[idx]
-            if (px == 0u8) and (idx >= width) {
-                fire[idx -% width] = 0u8
+        for _ in 0..height {
+            let px = f[idx]
+            if (px == 0) and (idx >= width) {
+                f[idx -% width] = 0
                 idx = idx +% width
                 continue
             }
-            let sum = s0 +% s3
-            let raw = ((sum << 23u32) | (sum >> 41u32)) +% s0
-            let t = s1 << 17u32
-            s2 = s2 ^ s0
-            s3 = s3 ^ s1
-            s1 = s1 ^ s2
-            s0 = s0 ^ s3
-            s2 = s2 ^ t
-            s3 = (s3 << 45u32) | (s3 >> 19u32)
-
-            let r = usize.from((raw & 0xffu64) >> 6u32)
-            let dst = if idx >= (r +% 1usize) { idx -% r +% 1usize } else { idx }
+            let r = usize.from((xoshiro_next(inout rstate) & 0xff) >> 6)
+            let dst = if idx >= (r +% 1) { idx -% r +% 1 } else { idx }
             if dst >= width {
-                let decay = u8.trunc(r & 1usize)
-                fire[dst -% width] = px -| decay
+                let decay = u8.trunc(r & 1)
+                f[dst -% width] = px -| decay
             }
             idx = idx +% width
         }
     }
-    rng.s0 = s0
-    rng.s1 = s1
-    rng.s2 = s2
-    rng.s3 = s3
+    rng = rstate
 }
 
-// Propagates fire with u8x16 saturating subtraction (-|) across 16 pixels per step.
+// Propagates fire with u8x16 saturating subtraction across 16 pixels per step.
 // Each lane applies an independent 50% decay and each chunk drifts by [-2, +1].
-pub fn spread_fire_simd(inout fire: view mut [u8], width: usize, height: usize, inout rng: RngState) {
-    let fire_len = Slice.len(fire)
+pub fn spread_fire_simd(fire: view mut [u8], width: usize, height: usize, inout rng: RngState) {
+    var f = fire
+    let fire_len = Slice.len(f)
     let total = width *% height
     assert(total <= fire_len)
-    if height <= 1usize {
+    if height <= 1 {
         return
     }
-    if width < 19usize {
-        spread_fire(inout fire, width, height, inout rng)
+    if width < 19 {
+        spread_fire(f, width, height, inout rng)
         return
     }
 
-    var s0 = rng.s0
-    var s1 = rng.s1
-    var s2 = rng.s2
-    var s3 = rng.s3
-    let simd_limit = width -% 17usize
-    for y in 1usize..height {
+    var rstate = rng
+    let simd_limit = width - 17
+    for y in 1..height {
         let src_row = y *% width
-        let dst_row = (y -% 1usize) *% width
+        let dst_row = (y - 1) *% width
 
         // Left border (x = 0, 1).
-        for x in 0usize..2usize {
+        for x in 0usize..2 {
             let idx = src_row +% x
-            let px = fire[idx]
-            if px == 0u8 {
-                fire[dst_row +% x] = 0u8
+            let px = f[idx]
+            if px == 0 {
+                f[dst_row +% x] = 0
             } else {
-                let sum = s0 +% s3
-                let raw = ((sum << 23u32) | (sum >> 41u32)) +% s0
-                let t = s1 << 17u32
-                s2 = s2 ^ s0
-                s3 = s3 ^ s1
-                s1 = s1 ^ s2
-                s0 = s0 ^ s3
-                s2 = s2 ^ t
-                s3 = (s3 << 45u32) | (s3 >> 19u32)
-
-                let r = usize.from((raw & 0xffu64) >> 6u32)
-                let dst = if idx >= (r +% 1usize) { idx -% r +% 1usize } else { idx }
+                let r = usize.from((xoshiro_next(inout rstate) & 0xff) >> 6)
+                let dst = if idx >= (r +% 1) { idx -% r +% 1 } else { idx }
                 if dst >= width {
-                    let decay = u8.trunc(r & 1usize)
-                    fire[dst -% width] = px -| decay
+                    let decay = u8.trunc(r & 1)
+                    f[dst -% width] = px -| decay
                 }
             }
         }
 
         // Vectorized interior: 16 horizontal pixels per iteration.
-        var x: usize = 2usize
+        var x: usize = 2
         loop {
             if x > simd_limit {
                 break
             }
-            let sum0 = s0 +% s3
-            let r0 = ((sum0 << 23u32) | (sum0 >> 41u32)) +% s0
-            let t0 = s1 << 17u32
-            s2 = s2 ^ s0
-            s3 = s3 ^ s1
-            s1 = s1 ^ s2
-            s0 = s0 ^ s3
-            s2 = s2 ^ t0
-            s3 = (s3 << 45u32) | (s3 >> 19u32)
-
-            let sum1 = s0 +% s3
-            let r1 = ((sum1 << 23u32) | (sum1 >> 41u32)) +% s0
-            let t1 = s1 << 17u32
-            s2 = s2 ^ s0
-            s3 = s3 ^ s1
-            s1 = s1 ^ s2
-            s0 = s0 ^ s3
-            s2 = s2 ^ t1
-            s3 = (s3 << 45u32) | (s3 >> 19u32)
-
-            let d0 = r0 & 0x0101010101010101u64
-            let d1 = r1 & 0x0101010101010101u64
+            let r0 = xoshiro_next(inout rstate)
+            let r1 = xoshiro_next(inout rstate)
+            let d0 = r0 & 0x0101010101010101
+            let d1 = r1 & 0x0101010101010101
             let decay = bitcast.[u8x16]([d0, d1])
-            let wind = usize.from((r0 >> 57u32) & 3u64)
+            let wind = usize.from((r0 >> 57) & 3)
 
             let s = src_row +% x
-            let d = dst_row +% x +% 1usize -% wind
-            if ((s +% 16usize) > Slice.len(fire)) or ((d +% 16usize) > Slice.len(fire)) {
+            let d = dst_row +% x +% 1 -% wind
+            if (fire_len < 16) or (s > (fire_len - 16)) or (d > (fire_len - 16)) {
                 break
             }
-            let heat = u8x16.new(
-                fire[s],
-                fire[s +% 1usize],
-                fire[s +% 2usize],
-                fire[s +% 3usize],
-                fire[s +% 4usize],
-                fire[s +% 5usize],
-                fire[s +% 6usize],
-                fire[s +% 7usize],
-                fire[s +% 8usize],
-                fire[s +% 9usize],
-                fire[s +% 10usize],
-                fire[s +% 11usize],
-                fire[s +% 12usize],
-                fire[s +% 13usize],
-                fire[s +% 14usize],
-                fire[s +% 15usize],
-            )
-            let cooled = heat -| decay
-            fire[d] = cooled[0usize]
-            fire[d +% 1usize] = cooled[1usize]
-            fire[d +% 2usize] = cooled[2usize]
-            fire[d +% 3usize] = cooled[3usize]
-            fire[d +% 4usize] = cooled[4usize]
-            fire[d +% 5usize] = cooled[5usize]
-            fire[d +% 6usize] = cooled[6usize]
-            fire[d +% 7usize] = cooled[7usize]
-            fire[d +% 8usize] = cooled[8usize]
-            fire[d +% 9usize] = cooled[9usize]
-            fire[d +% 10usize] = cooled[10usize]
-            fire[d +% 11usize] = cooled[11usize]
-            fire[d +% 12usize] = cooled[12usize]
-            fire[d +% 13usize] = cooled[13usize]
-            fire[d +% 14usize] = cooled[14usize]
-            fire[d +% 15usize] = cooled[15usize]
-            x = x +% 16usize
+            let heat = u8x16.load(f, s)
+            let cooled = vec.max(heat, decay) -% decay
+            u8x16.store(inout f, d, cooled)
+            x = x +% 16
         }
 
         // Right tail columns.
@@ -319,42 +242,26 @@ pub fn spread_fire_simd(inout fire: view mut [u8], width: usize, height: usize, 
                 break
             }
             let idx = src_row +% x
-            let px = fire[idx]
-            if px == 0u8 {
-                fire[dst_row +% x] = 0u8
+            let px = f[idx]
+            if px == 0 {
+                f[dst_row +% x] = 0
             } else {
-                let sum = s0 +% s3
-                let raw = ((sum << 23u32) | (sum >> 41u32)) +% s0
-                let t = s1 << 17u32
-                s2 = s2 ^ s0
-                s3 = s3 ^ s1
-                s1 = s1 ^ s2
-                s0 = s0 ^ s3
-                s2 = s2 ^ t
-                s3 = (s3 << 45u32) | (s3 >> 19u32)
-
-                let r = usize.from((raw & 0xffu64) >> 6u32)
-                let dst = if idx >= (r +% 1usize) { idx -% r +% 1usize } else { idx }
+                let r = usize.from((xoshiro_next(inout rstate) & 0xff) >> 6)
+                let dst = if idx >= (r +% 1) { idx -% r +% 1 } else { idx }
                 if dst >= width {
-                    let decay = u8.trunc(r & 1usize)
-                    fire[dst -% width] = px -| decay
+                    let decay = u8.trunc(r & 1)
+                    f[dst -% width] = px -| decay
                 }
             }
-            x = x +% 1usize
+            x = x +% 1
         }
     }
-    rng.s0 = s0
-    rng.s1 = s1
-    rng.s2 = s2
-    rng.s3 = s3
+    rng = rstate
 }
 
 pub fn write_slice_at(inout dst: view mut [u8], pos: usize, src: view [u8]) -> usize {
     let n = Slice.len(src)
-    assert((pos +% n) <= Slice.len(dst))
-    for i in 0usize..n {
-        dst[pos +% i] = src[i]
-    }
+    Slice.copy_at(inout dst, pos, src, 0, n)
     pos +% n
 }
 
@@ -375,8 +282,8 @@ pub fn write_frame_start(inout dst: view mut [u8], pos: usize) -> usize {
 }
 
 // Encodes all rows of a frame starting at `start` into `out` using delta SGR
-// sequences and upper half blocks (U+2580). Passing `out` by value keeps the
-// slice header in registers so byte writes cannot alias `out.len` or `out.data`.
+// sequences and upper half blocks (U+2580). Keeping `dst` as a local value
+// keeps its slice header in registers so byte writes cannot alias `dst.len`.
 pub fn encode_frame(
     out: view mut [u8],
     start: usize,
@@ -388,15 +295,17 @@ pub fn encode_frame(
     inout prev: Colors,
 ) -> usize {
     assert((width *% height) <= Slice.len(fire))
-    assert((height & 1usize) == 0usize)
-    assert(Slice.len(sgr_fg) == 26usize)
-    assert(Slice.len(sgr_bg) == 26usize)
+    assert((height & 1) == 0)
+    assert(Slice.len(sgr_fg) == FIRE_COLORS)
+    assert(Slice.len(sgr_bg) == FIRE_COLORS)
 
+    var dst = out
+    let out_len = Slice.len(dst)
     var pos = start
     var prev_hi = prev.hi
     var prev_lo = prev.lo
 
-    var y: usize = 0usize
+    var y: usize = 0
     loop {
         if y >= height {
             break
@@ -405,44 +314,38 @@ pub fn encode_frame(
         let lo_off = hi_off +% width
         let hi_row = Slice.sub(fire, hi_off, lo_off)
         let lo_row = Slice.sub(fire, lo_off, lo_off +% width)
-        for x in 0usize..width {
+        for x in 0..width {
             let hi = hi_row[x]
             let lo = lo_row[x]
             if lo != prev_lo {
-                if (pos +% 16usize) > Slice.len(out) {
+                if (out_len < SGR_MAX) or (pos > (out_len - SGR_MAX)) {
                     break
                 }
                 let s = sgr_bg[usize.from(lo)]
-                for k in 0usize..16usize {
-                    out[pos +% k] = s.text[k]
-                }
+                Slice.copy_at(inout dst, pos, s.text, 0, SGR_MAX)
                 pos = pos +% s.len
             }
             if hi != prev_hi {
-                if (pos +% 16usize) > Slice.len(out) {
+                if (out_len < SGR_MAX) or (pos > (out_len - SGR_MAX)) {
                     break
                 }
                 let s = sgr_fg[usize.from(hi)]
-                for k in 0usize..16usize {
-                    out[pos +% k] = s.text[k]
-                }
+                Slice.copy_at(inout dst, pos, s.text, 0, SGR_MAX)
                 pos = pos +% s.len
             }
-            if (pos +% 3usize) > Slice.len(out) {
+            if (out_len < PIXEL_LEN) or (pos > (out_len - PIXEL_LEN)) {
                 break
             }
-            out[pos] = '\xe2'
-            out[pos +% 1usize] = '\x96'
-            out[pos +% 2usize] = '\x80'
-            pos = pos +% 3usize
+            Slice.copy_at(inout dst, pos, "\xe2\x96\x80", 0, PIXEL_LEN)
+            pos = pos +% PIXEL_LEN
             prev_hi = hi
             prev_lo = lo
         }
-        if pos < Slice.len(out) {
-            out[pos] = '\n'
-            pos = pos +% 1usize
+        if pos < out_len {
+            dst[pos] = '\n'
+            pos = pos +% 1
         }
-        y = y +% 2usize
+        y = y +% 2
     }
 
     prev.hi = prev_hi
@@ -465,28 +368,28 @@ fn append_u64(inout dst: view mut [u8], pos: usize, n: u64) -> usize {
     if pos >= dst_len {
         return pos
     }
-    if n == 0u64 {
+    if n == 0 {
         dst[pos] = '0'
-        return pos +% 1usize
+        return pos +% 1
     }
     var tmp = Scratch24.{ ..zeroed }
-    var count: usize = 0usize
+    var count: usize = 0
     var v = n
     loop {
-        if v == 0u64 {
+        if v == 0 {
             break
         }
-        tmp.data[count] = '0' + u8.trunc(v % 10u64)
-        count = count +% 1usize
-        v = v / 10u64
+        tmp.data[count] = '0' + u8.trunc(v % 10)
+        count = count +% 1
+        v = v / 10
     }
     var p = pos
-    for i in 0usize..count {
+    for i in 0..count {
         if p >= dst_len {
             break
         }
-        dst[p] = tmp.data[count -% 1usize -% i]
-        p = p +% 1usize
+        dst[p] = tmp.data[count -% 1 -% i]
+        p = p +% 1
     }
     p
 }
@@ -502,14 +405,15 @@ fn append_fps(inout dst: view mut [u8], pos: usize, fps: f64) -> usize {
         return write_slice_at(inout dst, pos, "inf")
     }
     let hundredths = u64.from(f64.to_i64_sat(fps * 100.0 + 0.5))
-    let whole = hundredths / 100u64
-    let frac = hundredths % 100u64
+    let whole = hundredths / 100
+    let frac = hundredths % 100
     var p = append_u64(inout dst, pos, whole)
-    if (p +% 3usize) <= Slice.len(dst) {
+    let dst_len = Slice.len(dst)
+    if (dst_len >= 3) and (p <= (dst_len - 3)) {
         dst[p] = '.'
-        dst[p +% 1usize] = '0' + u8.trunc(frac / 10u64)
-        dst[p +% 2usize] = '0' + u8.trunc(frac % 10u64)
-        p = p +% 3usize
+        dst[p +% 1] = '0' + u8.trunc(frac / 10)
+        dst[p +% 2] = '0' + u8.trunc(frac % 10)
+        p = p +% 3
     }
     p
 }
@@ -522,7 +426,7 @@ pub fn format_status_line(
     sz_max: u64,
     fps: f64,
 ) -> usize {
-    var p = write_slice_at(inout dst, 0usize, "\x1b[38;5;0mmem: ")
+    var p = write_slice_at(inout dst, 0, "\x1b[38;5;0mmem: ")
     p = append_u64(inout dst, p, sz_min)
     p = write_slice_at(inout dst, p, " min / ")
     p = append_u64(inout dst, p, sz_avg)
@@ -535,137 +439,137 @@ pub fn format_status_line(
 }
 
 test "splitmix64 and xoshiro256++ vectors" {
-    var s: u64 = 42u64
-    assert(splitmix64(inout s) == 0xbdd732262feb6e95u64)
-    assert(splitmix64(inout s) == 0x28efe333b266f103u64)
-    assert(splitmix64(inout s) == 0x47526757130f9f52u64)
-    assert(splitmix64(inout s) == 0x581ce1ff0e4ae394u64)
+    var s: u64 = 42
+    assert(splitmix64(inout s) == 0xbdd732262feb6e95)
+    assert(splitmix64(inout s) == 0x28efe333b266f103)
+    assert(splitmix64(inout s) == 0x47526757130f9f52)
+    assert(splitmix64(inout s) == 0x581ce1ff0e4ae394)
 
-    var rng = seed_rng(42u64)
+    var rng = seed_rng(42)
     let first = xoshiro_next(inout rng)
     let second = xoshiro_next(inout rng)
     assert(first != second)
 
-    var rng2 = seed_rng(42u64)
+    var rng2 = seed_rng(42)
     let r0 = rand4(inout rng2)
     let r1 = rand4(inout rng2)
-    assert(r0 == u8.trunc((first & 0xffu64) >> 6u32))
-    assert(r1 == u8.trunc((second & 0xffu64) >> 6u32))
-    assert(r0 <= 3u8)
-    assert(r1 <= 3u8)
+    assert(r0 == u8.trunc((first & 0xff) >> 6))
+    assert(r1 == u8.trunc((second & 0xff) >> 6))
+    assert(r0 <= 3)
+    assert(r1 <= 3)
 }
 
 test "sgr table encoding" {
     let tables = build_sgr_tables()
-    let fg0 = tables.fg[0usize]
-    assert(fg0.len == 9usize)
-    assert(Slice.sub(Slice.as_view(fg0.text), 0usize, fg0.len) == "\x1b[38;5;0m")
+    let fg0 = tables.fg[0]
+    assert(fg0.len == 9)
+    assert(Slice.sub(Slice.as_view(fg0.text), 0, fg0.len) == "\x1b[38;5;0m")
 
-    let bg1 = tables.bg[1usize]
-    assert(bg1.len == 11usize)
-    assert(Slice.sub(Slice.as_view(bg1.text), 0usize, bg1.len) == "\x1b[48;5;233m")
+    let bg1 = tables.bg[1]
+    assert(bg1.len == 11)
+    assert(Slice.sub(Slice.as_view(bg1.text), 0, bg1.len) == "\x1b[48;5;233m")
 
-    let fg3 = tables.fg[3usize]
-    assert(fg3.len == 10usize)
-    assert(Slice.sub(Slice.as_view(fg3.text), 0usize, fg3.len) == "\x1b[38;5;52m")
+    let fg3 = tables.fg[3]
+    assert(fg3.len == 10)
+    assert(Slice.sub(Slice.as_view(fg3.text), 0, fg3.len) == "\x1b[38;5;52m")
 
-    let bg25 = tables.bg[25usize]
-    assert(bg25.len == 11usize)
-    assert(Slice.sub(Slice.as_view(bg25.text), 0usize, bg25.len) == "\x1b[48;5;230m")
+    let bg25 = tables.bg[25]
+    assert(bg25.len == 11)
+    assert(Slice.sub(Slice.as_view(bg25.text), 0, bg25.len) == "\x1b[48;5;230m")
 }
 
 test "spread_fire scalar propagation" {
-    var grid_tbl = OutByte.new(32usize)
-    for _ in 0usize..32usize {
-        let _ = Table.push(inout grid_tbl, OutByte.{ b: 0u8 })
+    var grid_tbl = OutByte.new(32)
+    for _ in 0..32 {
+        let _ = Table.push(inout grid_tbl, OutByte.{ b: 0 })
     }
-    var grid = grid_tbl.col.b
-    init_fire_grid(inout grid, 8usize, 4usize)
-    for x in 0usize..8usize {
-        assert(grid[24usize +% x] == FIRE_WHITE)
-        assert(grid[x] == 0u8)
+    init_fire_grid(grid_tbl.col.b, 8, 4)
+    for x in 0usize..8 {
+        assert(grid_tbl.col.b[24 +% x] == FIRE_WHITE)
+        assert(grid_tbl.col.b[x] == 0)
     }
 
-    var rng = seed_rng(42u64)
-    spread_fire(inout grid, 8usize, 4usize, inout rng)
+    var rng = seed_rng(42)
+    spread_fire(grid_tbl.col.b, 8, 4, inout rng)
 
     // Bottom source row stays FIRE_WHITE and row above receives heat.
-    var heat_sum: usize = 0usize
-    for x in 0usize..8usize {
-        assert(grid[24usize +% x] == FIRE_WHITE)
-        assert(grid[16usize +% x] <= FIRE_WHITE)
-        heat_sum = heat_sum +% usize.from(grid[16usize +% x])
+    var heat_sum: usize = 0
+    for x in 0usize..8 {
+        assert(grid_tbl.col.b[24 +% x] == FIRE_WHITE)
+        assert(grid_tbl.col.b[16 +% x] <= FIRE_WHITE)
+        heat_sum = heat_sum +% usize.from(grid_tbl.col.b[16 +% x])
     }
-    assert(heat_sum > 0usize)
+    assert(heat_sum > 0)
 }
 
 test "spread_fire_simd cooling and bounds" {
-    let w: usize = 40usize
-    let h: usize = 8usize
+    let w: usize = 40
+    let h: usize = 8
     let n = w *% h
     var grid_tbl = OutByte.new(n)
-    for _ in 0usize..n {
-        let _ = Table.push(inout grid_tbl, OutByte.{ b: 0u8 })
+    for _ in 0..n {
+        let _ = Table.push(inout grid_tbl, OutByte.{ b: 0 })
     }
-    var grid = grid_tbl.col.b
-    init_fire_grid(inout grid, w, h)
+    init_fire_grid(grid_tbl.col.b, w, h)
 
-    var rng = seed_rng(42u64)
-    for _ in 0usize..12usize {
-        spread_fire_simd(inout grid, w, h, inout rng)
+    var rng = seed_rng(42)
+    for _ in 0..12 {
+        spread_fire_simd(grid_tbl.col.b, w, h, inout rng)
     }
 
     // Bottom row stays FIRE_WHITE. Every pixel stays in [0, FIRE_WHITE] as fire rises.
-    let last_row = (h -% 1usize) *% w
-    for x in 0usize..w {
-        assert(grid[last_row +% x] == FIRE_WHITE)
+    let last_row = (h - 1) *% w
+    for x in 0..w {
+        assert(grid_tbl.col.b[last_row +% x] == FIRE_WHITE)
     }
-    var upper_heat: usize = 0usize
-    for i in 0usize..last_row {
-        assert(grid[i] <= FIRE_WHITE)
-        upper_heat = upper_heat +% usize.from(grid[i])
+    var upper_heat: usize = 0
+    for i in 0..last_row {
+        assert(grid_tbl.col.b[i] <= FIRE_WHITE)
+        upper_heat = upper_heat +% usize.from(grid_tbl.col.b[i])
     }
-    assert(upper_heat > 0usize)
+    assert(upper_heat > 0)
 
-    // Direct u8x16 saturating subtraction never underflows.
-    let v = u8x16.splat(0u8) -| u8x16.splat(1u8)
-    assert(vec.sum(v) == 0u8)
+    // Direct u8x16 saturating subtraction never underflows and matches max(a, b) -% b.
+    let v = u8x16.splat(0) -| u8x16.splat(1)
+    let v2 = vec.max(u8x16.splat(0), u8x16.splat(1)) -% u8x16.splat(1)
+    assert(vec.sum(v) == 0)
+    assert(v == v2)
 }
 
 test "encode_frame and format_status_line" {
     let tables = build_sgr_tables()
-    var fire_arr: [u8; 4] = [0u8, 25u8, 1u8, 25u8]
+    var fire_arr: [u8; 4] = [0, 25, 1, 25]
     var out_buf = Scratch256.{ ..zeroed }
     var out = Slice.as_mut(inout out_buf.data)
-    var prev = Colors.{ hi: 0u8, lo: 0u8 }
+    var prev = Colors.{ hi: 0, lo: 0 }
 
-    let start = write_frame_start(inout out, 0usize)
+    let start = write_frame_start(inout out, 0)
     assert(start == FRAME_START_LEN)
     let end = encode_frame(
         Slice.as_mut(inout out_buf.data),
         start,
         Slice.as_view(fire_arr),
-        2usize,
-        2usize,
+        2,
+        2,
         Slice.as_view(tables.fg),
         Slice.as_view(tables.bg),
         inout prev,
     )
-    assert(prev.hi == 25u8)
-    assert(prev.lo == 25u8)
+    assert(prev.hi == 25)
+    assert(prev.lo == 25)
 
     // Cell 0: hi=0 (matches prev_hi=0), lo=1 (emits bg[1]=48;5;233m), then pixel.
     // Cell 1: hi=25 (emits fg[25]=38;5;230m), lo=25 (emits bg[25]=48;5;230m), then pixel.
     // Plus trailing '\n'.
     let expected: view [u8] =
         "\x1b[1;1H\x1b[48;5;0m\x1b[38;5;0m\x1b[48;5;233m\xe2\x96\x80\x1b[48;5;230m\x1b[38;5;230m\xe2\x96\x80\n"
-    assert(Slice.sub(Slice.as_view(out_buf.data), 0usize, end) == expected)
+    assert(Slice.sub(Slice.as_view(out_buf.data), 0, end) == expected)
 
     var st_buf = Scratch256.{ ..zeroed }
     var st = Slice.as_mut(inout st_buf.data)
-    let sn = format_status_line(inout st, 100u64, 150u64, 200u64, 1234.564)
-    assert(Slice.sub(Slice.as_view(st), 0usize, sn) == "\x1b[38;5;0mmem: 100 min / 150 avg / 200 max [ 1234.56 fps ]")
+    let sn = format_status_line(inout st, 100, 150, 200, 1234.564)
+    assert(Slice.sub(Slice.as_view(st), 0, sn) == "\x1b[38;5;0mmem: 100 min / 150 avg / 200 max [ 1234.56 fps ]")
 
-    let sn_inf = format_status_line(inout st, 10u64, 10u64, 10u64, 1.0 / 0.0)
-    assert(Slice.sub(Slice.as_view(st), 0usize, sn_inf) == "\x1b[38;5;0mmem: 10 min / 10 avg / 10 max [ inf fps ]")
+    let sn_inf = format_status_line(inout st, 10, 10, 10, 1.0 / 0.0)
+    assert(Slice.sub(Slice.as_view(st), 0, sn_inf) == "\x1b[38;5;0mmem: 10 min / 10 avg / 10 max [ inf fps ]")
 }
