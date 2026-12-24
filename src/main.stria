@@ -1,0 +1,160 @@
+// SPDX-FileCopyrightText: 2022-2025 const-void
+// SPDX-FileCopyrightText: 2026 Phosphor Works Team
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+module main
+
+import fire
+import sys/posix
+
+@flat @zero_pad
+struct StatusScratch {
+    data: [u8; 256],
+}
+
+fn main() -> i32 {
+    let sec_cfg = posix.read_seconds()
+    if sec_cfg.status < 0 {
+        return 2
+    }
+    let has_seconds = sec_cfg.status > 0
+    let run_seconds = sec_cfg.seconds
+
+    let sz = posix.get_term_size()
+    if !sz.ok {
+        posix.eprint_no_tty_size()
+        return 1
+    }
+
+    let cols = sz.cols
+    let rows = sz.rows
+    let fire_w = cols
+    let fire_h = rows * 2usize
+    let simd_mode = posix.use_simd()
+
+    let tables = fire.build_sgr_tables()
+    let sgr_fg = Slice.as_view(tables.fg)
+    let sgr_bg = Slice.as_view(tables.bg)
+    var rng = fire.seed_rng(posix.read_seed())
+
+    // Pre-allocate contiguous byte buffers once via Stria Table columns.
+    // The frame loop performs zero heap allocations.
+    let cell_max = (2usize * fire.SGR_MAX) + fire.PIXEL_LEN
+    let frame_max = fire.FRAME_START_LEN + (rows * ((cols * cell_max) + 1usize))
+    let out_cap = fire.STATUS_ROOM + frame_max + fire.SGR_MAX
+    let fire_cap = fire_w * fire_h
+
+    {
+        var out_tbl = fire.OutByte.new(out_cap)
+        for _ in 0usize..out_cap {
+            let _ = Table.push(inout out_tbl, fire.OutByte.{ b: 0u8 })
+        }
+        var fire_tbl = fire.OutByte.new(fire_cap)
+        for _ in 0usize..fire_cap {
+            let _ = Table.push(inout fire_tbl, fire.OutByte.{ b: 0u8 })
+        }
+
+        var fire_buf: view mut [u8] = fire_tbl.col.b
+        fire.init_fire_grid(inout fire_buf, fire_w, fire_h)
+
+        posix.install_signals()
+
+        // Terminal setup sequence (exact match to doomfire.c).
+        {
+            var setup_buf: view mut [u8] = out_tbl.col.b
+            let setup_len = fire.write_setup(inout setup_buf, 0usize)
+            let _ = posix.write_stdout(inout setup_buf, 0usize, setup_len)
+        }
+
+        let t_start = posix.now_ms()
+        var frames: u64 = 0u64
+        var sz_min: u64 = 0u64
+        var sz_max: u64 = 0u64
+        var sz_avg: u64 = 0u64
+        var prev = fire.Colors.{ hi: 0u8, lo: 0u8 }
+        var status_len: usize = 0usize
+        let frame_off = fire.STATUS_ROOM
+        var status_scratch = StatusScratch.{ ..zeroed }
+
+        loop {
+            if posix.stop_requested() {
+                break
+            }
+
+            if simd_mode {
+                fire.spread_fire_simd(inout fire_buf, fire_w, fire_h, inout rng)
+            } else {
+                fire.spread_fire(inout fire_buf, fire_w, fire_h, inout rng)
+            }
+
+            let after_hdr = {
+                var hdr_buf: view mut [u8] = out_tbl.col.b
+                fire.write_frame_start(inout hdr_buf, frame_off)
+            }
+            let after_frame = fire.encode_frame(
+                out_tbl.col.b,
+                after_hdr,
+                Slice.as_view(fire_buf),
+                fire_w,
+                fire_h,
+                sgr_fg,
+                sgr_bg,
+                inout prev,
+            )
+            // DOOM-fire-zig counts the trailing newline in frame_len but omits it on write.
+            let frame_len_sz = after_frame - frame_off
+            let frame_len = u64.from(frame_len_sz)
+            let write_off = frame_off - status_len
+            let write_len = status_len + (frame_len_sz - 1usize)
+
+            let write_ok = {
+                var wr_buf: view mut [u8] = out_tbl.col.b
+                posix.write_stdout(inout wr_buf, write_off, write_len)
+            }
+            if !write_ok {
+                break
+            }
+
+            let t_now = posix.now_ms()
+            frames = frames +% 1u64
+            if frames == 1u64 {
+                sz_min = frame_len
+                sz_max = frame_len
+                sz_avg = frame_len
+            } else {
+                if frame_len < sz_min {
+                    sz_min = frame_len
+                }
+                if frame_len > sz_max {
+                    sz_max = frame_len
+                }
+                sz_avg = ((sz_avg * (frames - 1u64)) / frames) + (frame_len / frames)
+            }
+
+            let t_dur = f64.from(t_now - t_start) / 1000.0
+            let fps = f64.from(frames) / t_dur
+
+            if has_seconds and (run_seconds > 0.0) and (t_dur >= run_seconds) {
+                posix.write_result_json(frames, t_dur, cols, rows, sz_avg)
+                break
+            }
+
+            var st_slice = Slice.as_mut(inout status_scratch.data)
+            let n = fire.format_status_line(inout st_slice, sz_min, sz_avg, sz_max, fps)
+            status_len = if n < fire.STATUS_ROOM { n } else { 0usize }
+            let st_start = frame_off - status_len
+            var st_out: view mut [u8] = out_tbl.col.b
+            for i in 0usize..status_len {
+                st_out[st_start +% i] = status_scratch.data[i]
+            }
+        }
+
+        // Restore terminal state before dropping tables and re-raising any signal.
+        posix.reset_signal_count()
+        var restore_buf: view mut [u8] = out_tbl.col.b
+        let restore_len = fire.write_restore(inout restore_buf, 0usize)
+        let _ = posix.write_stdout(inout restore_buf, 0usize, restore_len)
+    }
+    posix.reraise_stop_signal()
+    0
+}

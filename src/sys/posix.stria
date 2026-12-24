@@ -1,0 +1,136 @@
+// SPDX-FileCopyrightText: 2026 Phosphor Works Team
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+module sys/posix
+
+@extern("C")
+fn df_write_stdout(inout first: u8, len: usize) -> bool needs Ffi
+
+@extern("C")
+fn df_now_ms() -> i64 needs Ffi
+
+@extern("C")
+fn df_read_seed() -> u64 needs Ffi
+
+@extern("C")
+fn df_read_seconds(inout out_seconds: f64) -> i32 needs Ffi
+
+@extern("C")
+fn df_env_simd() -> bool needs Ffi
+
+@extern("C")
+fn df_get_term_size(inout out_cols: usize, inout out_rows: usize) -> bool needs Ffi
+
+@extern("C")
+fn df_install_signals() needs Ffi
+
+@extern("C")
+fn df_stop_requested() -> bool needs Ffi
+
+@extern("C")
+fn df_reset_signal_count() needs Ffi
+
+@extern("C")
+fn df_reraise_stop_signal() needs Ffi
+
+@extern("C")
+fn df_write_result_json(frames: u64, seconds: f64, cols: usize, rows: usize, bytes_avg: u64) needs Ffi
+
+@extern("C")
+fn df_eprint_no_tty_size() needs Ffi
+
+@flat @zero_pad
+pub struct TermSize {
+    cols: usize,
+    rows: usize,
+    ok: bool,
+}
+
+@flat @zero_pad
+pub struct SecondsConfig {
+    seconds: f64,
+    status: i32,
+}
+
+pub fn write_stdout(inout buf: view mut [u8], offset: usize, len: usize) -> bool {
+    if len == 0usize {
+        return true
+    }
+    let total = Slice.len(buf)
+    assert(offset < total)
+    assert(len <= (total - offset))
+    trust("offset and len are bounds-checked within buf before passing &buf[offset] to write_all") {
+        df_write_stdout(inout buf[offset], len)
+    }
+}
+
+pub fn now_ms() -> i64 {
+    trust("clock_gettime(CLOCK_MONOTONIC) is thread-safe and reads OS monotonic time") {
+        df_now_ms()
+    }
+}
+
+pub fn read_seed() -> u64 {
+    trust("reads DOOMFIRE_SEED env or CLOCK_MONOTONIC without mutating caller memory") {
+        df_read_seed()
+    }
+}
+
+pub fn read_seconds() -> SecondsConfig {
+    var secs: f64 = 0.0
+    let st = trust("writes only to stack-local out_seconds and reads DOOMFIRE_SECONDS") {
+        df_read_seconds(inout secs)
+    }
+    SecondsConfig.{ seconds: secs, status: st }
+}
+
+pub fn use_simd() -> bool {
+    trust("reads DOOMFIRE_SIMD environment variable") {
+        df_env_simd()
+    }
+}
+
+pub fn get_term_size() -> TermSize {
+    var cols: usize = 0usize
+    var rows: usize = 0usize
+    let ok = trust("writes only to stack-local cols and rows via TIOCGWINSZ or env") {
+        df_get_term_size(inout cols, inout rows)
+    }
+    TermSize.{ cols: cols, rows: rows, ok: ok }
+}
+
+pub fn install_signals() {
+    trust("installs async-signal-safe sig_atomic_t handler for SIGINT, SIGTERM, SIGHUP") {
+        df_install_signals()
+    }
+}
+
+pub fn stop_requested() -> bool {
+    trust("reads volatile sig_atomic_t stop flag") {
+        df_stop_requested()
+    }
+}
+
+pub fn reset_signal_count() {
+    trust("resets volatile sig_atomic_t signal counter before terminal restore write") {
+        df_reset_signal_count()
+    }
+}
+
+pub fn reraise_stop_signal() {
+    trust("restores default disposition and raises recorded termination signal") {
+        df_reraise_stop_signal()
+    }
+}
+
+pub fn write_result_json(frames: u64, seconds: f64, cols: usize, rows: usize, bytes_avg: u64) {
+    trust("formats fixed-size JSON summary and writes DOOMFIRE_RESULT if set") {
+        df_write_result_json(frames, seconds, cols, rows, bytes_avg)
+    }
+}
+
+pub fn eprint_no_tty_size() {
+    trust("writes static diagnostic message to stderr") {
+        df_eprint_no_tty_size()
+    }
+}
