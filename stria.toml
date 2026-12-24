@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Phosphor Works Team
+# SPDX-License-Identifier: CC0-1.0
+
+[package]
+name = "doomfire-stria"
+version = "0.1.0"
+edition = "2026"
+entry = "src/main.stria"
+ffi_modules = ["sys/posix"]
+
+[test]
+no_tests = "error"
