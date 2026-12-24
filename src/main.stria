@@ -29,7 +29,7 @@ fn main() -> i32 {
     let cols = sz.cols
     let rows = sz.rows
     let fire_w = cols
-    let fire_h = rows * 2usize
+    let fire_h = rows * 2
     let simd_mode = posix.use_simd()
 
     let tables = fire.build_sgr_tables()
@@ -39,40 +39,39 @@ fn main() -> i32 {
 
     // Pre-allocate contiguous byte buffers once via Stria Table columns.
     // The frame loop performs zero heap allocations.
-    let cell_max = (2usize * fire.SGR_MAX) + fire.PIXEL_LEN
-    let frame_max = fire.FRAME_START_LEN + (rows * ((cols * cell_max) + 1usize))
+    let cell_max = (2 * fire.SGR_MAX) + fire.PIXEL_LEN
+    let frame_max = fire.FRAME_START_LEN + (rows * ((cols * cell_max) + 1))
     let out_cap = fire.STATUS_ROOM + frame_max + fire.SGR_MAX
     let fire_cap = fire_w * fire_h
 
     {
         var out_tbl = fire.OutByte.new(out_cap)
-        for _ in 0usize..out_cap {
-            let _ = Table.push(inout out_tbl, fire.OutByte.{ b: 0u8 })
+        for _ in 0..out_cap {
+            let _ = Table.push(inout out_tbl, fire.OutByte.{ b: 0 })
         }
         var fire_tbl = fire.OutByte.new(fire_cap)
-        for _ in 0usize..fire_cap {
-            let _ = Table.push(inout fire_tbl, fire.OutByte.{ b: 0u8 })
+        for _ in 0..fire_cap {
+            let _ = Table.push(inout fire_tbl, fire.OutByte.{ b: 0 })
         }
 
-        var fire_buf: view mut [u8] = fire_tbl.col.b
-        fire.init_fire_grid(inout fire_buf, fire_w, fire_h)
+        fire.init_fire_grid(fire_tbl.col.b, fire_w, fire_h)
 
         posix.install_signals()
 
         // Terminal setup sequence (exact match to doomfire.c).
         {
             var setup_buf: view mut [u8] = out_tbl.col.b
-            let setup_len = fire.write_setup(inout setup_buf, 0usize)
-            let _ = posix.write_stdout(inout setup_buf, 0usize, setup_len)
+            let setup_len = fire.write_setup(inout setup_buf, 0)
+            let _ = posix.write_stdout(inout setup_buf, 0, setup_len)
         }
 
         let t_start = posix.now_ms()
-        var frames: u64 = 0u64
-        var sz_min: u64 = 0u64
-        var sz_max: u64 = 0u64
-        var sz_avg: u64 = 0u64
-        var prev = fire.Colors.{ hi: 0u8, lo: 0u8 }
-        var status_len: usize = 0usize
+        var frames: u64 = 0
+        var sz_min: u64 = 0
+        var sz_max: u64 = 0
+        var sz_avg: u64 = 0
+        var prev = fire.Colors.{ hi: 0, lo: 0 }
+        var status_len: usize = 0
         let frame_off = fire.STATUS_ROOM
         var status_scratch = StatusScratch.{ ..zeroed }
 
@@ -82,9 +81,9 @@ fn main() -> i32 {
             }
 
             if simd_mode {
-                fire.spread_fire_simd(inout fire_buf, fire_w, fire_h, inout rng)
+                fire.spread_fire_simd(fire_tbl.col.b, fire_w, fire_h, inout rng)
             } else {
-                fire.spread_fire(inout fire_buf, fire_w, fire_h, inout rng)
+                fire.spread_fire(fire_tbl.col.b, fire_w, fire_h, inout rng)
             }
 
             let after_hdr = {
@@ -94,7 +93,7 @@ fn main() -> i32 {
             let after_frame = fire.encode_frame(
                 out_tbl.col.b,
                 after_hdr,
-                Slice.as_view(fire_buf),
+                Slice.as_view(fire_tbl.col.b),
                 fire_w,
                 fire_h,
                 sgr_fg,
@@ -105,7 +104,7 @@ fn main() -> i32 {
             let frame_len_sz = after_frame - frame_off
             let frame_len = u64.from(frame_len_sz)
             let write_off = frame_off - status_len
-            let write_len = status_len + (frame_len_sz - 1usize)
+            let write_len = status_len + (frame_len_sz - 1)
 
             let write_ok = {
                 var wr_buf: view mut [u8] = out_tbl.col.b
@@ -116,8 +115,8 @@ fn main() -> i32 {
             }
 
             let t_now = posix.now_ms()
-            frames = frames +% 1u64
-            if frames == 1u64 {
+            frames = frames +% 1
+            if frames == 1 {
                 sz_min = frame_len
                 sz_max = frame_len
                 sz_avg = frame_len
@@ -128,7 +127,7 @@ fn main() -> i32 {
                 if frame_len > sz_max {
                     sz_max = frame_len
                 }
-                sz_avg = ((sz_avg * (frames - 1u64)) / frames) + (frame_len / frames)
+                sz_avg = ((sz_avg * (frames - 1)) / frames) + (frame_len / frames)
             }
 
             let t_dur = f64.from(t_now - t_start) / 1000.0
@@ -141,19 +140,16 @@ fn main() -> i32 {
 
             var st_slice = Slice.as_mut(inout status_scratch.data)
             let n = fire.format_status_line(inout st_slice, sz_min, sz_avg, sz_max, fps)
-            status_len = if n < fire.STATUS_ROOM { n } else { 0usize }
+            status_len = if n < fire.STATUS_ROOM { n } else { 0 }
             let st_start = frame_off - status_len
-            var st_out: view mut [u8] = out_tbl.col.b
-            for i in 0usize..status_len {
-                st_out[st_start +% i] = status_scratch.data[i]
-            }
+            Slice.copy_at(inout out_tbl.col.b, st_start, status_scratch.data, 0, status_len)
         }
 
         // Restore terminal state before dropping tables and re-raising any signal.
         posix.reset_signal_count()
         var restore_buf: view mut [u8] = out_tbl.col.b
-        let restore_len = fire.write_restore(inout restore_buf, 0usize)
-        let _ = posix.write_stdout(inout restore_buf, 0usize, restore_len)
+        let restore_len = fire.write_restore(inout restore_buf, 0)
+        let _ = posix.write_stdout(inout restore_buf, 0, restore_len)
     }
     posix.reraise_stop_signal()
     0
