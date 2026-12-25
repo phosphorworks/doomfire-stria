@@ -6,9 +6,8 @@ module sys/posix
 cimport "posix_bridge.h" as c
 
 overlay c "posix_bridge.h" {
-    fn df_write_bytes as write_bytes_c(in fd, mut_slice(len) data);
-    fn df_write_cstr as write_cstr_c(in fd, cstr text);
-    fn df_write_env_file as write_env_file_c(cstr env_name, mut_slice(len) data) error(nonzero);
+    fn df_write_bytes as write_bytes_c(in fd, slice(len) data);
+    fn df_write_env_file as write_env_file_c(cstr env_name, slice(len) data) error(nonzero);
     fn df_monotonic_time as monotonic_time_c(out sec, out nsec);
     fn df_tty_size as tty_size_c(out cols, out rows) error(nonzero);
     fn df_getenv_copy as getenv_copy_c(cstr name, mut_slice(len) buf, out out_len);
@@ -25,29 +24,21 @@ pub struct TermSize {
     ok: bool,
 }
 
-pub fn write_stdout(data: view mut [u8]) -> bool {
+pub fn write_stdout(data: view [u8]) -> bool {
     if Slice.len(data) == 0usize {
         return true
     }
     write_bytes_c(c.DF_STDOUT_FD, data)
 }
 
-pub fn write_stdout_cstr(text: CStr) -> bool {
-    write_cstr_c(c.DF_STDOUT_FD, text)
-}
-
-pub fn write_stderr_bytes(data: view mut [u8]) -> bool {
+pub fn write_stderr(data: view [u8]) -> bool {
     if Slice.len(data) == 0usize {
         return true
     }
     write_bytes_c(c.DF_STDERR_FD, data)
 }
 
-pub fn write_stderr_cstr(text: CStr) -> bool {
-    write_cstr_c(c.DF_STDERR_FD, text)
-}
-
-pub fn write_env_file(env_name: CStr, data: view mut [u8]) {
+pub fn write_env_file(env_name: CStr, data: view [u8]) {
     let _ = write_env_file_c(env_name, data) catch |_| {}
 }
 

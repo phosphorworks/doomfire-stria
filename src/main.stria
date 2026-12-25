@@ -19,7 +19,7 @@ fn apply_env_defaults(cli_cfg: fire.RunOptions) -> fire.RunOptions {
     if !cfg.has_seconds {
         let sec = posix.getenv_copy("DOOMFIRE_SECONDS", Slice.as_mut(inout buf.data))
         if sec.0 < 0 {
-            let _ = posix.write_stderr_cstr("doomfire-stria: DOOMFIRE_SECONDS is too long\n")
+            let _ = posix.write_stderr("doomfire-stria: DOOMFIRE_SECONDS is too long\n")
             cfg.status = fire.CLI_ERR
             return cfg
         }
@@ -31,9 +31,9 @@ fn apply_env_defaults(cli_cfg: fire.RunOptions) -> fire.RunOptions {
                     cfg.seconds = v
                 },
                 .None => {
-                    let _ = posix.write_stderr_cstr("doomfire-stria: DOOMFIRE_SECONDS is not a number of seconds: ")
-                    let _ = posix.write_stderr_bytes(Slice.sub(Slice.as_mut(inout buf.data), 0usize, sec.1))
-                    let _ = posix.write_stderr_cstr("\n")
+                    let _ = posix.write_stderr("doomfire-stria: DOOMFIRE_SECONDS is not a number of seconds: ")
+                    let _ = posix.write_stderr(sec_val)
+                    let _ = posix.write_stderr("\n")
                     cfg.status = fire.CLI_ERR
                     return cfg
                 },
@@ -85,11 +85,11 @@ fn resolve_term_size() -> posix.TermSize {
 fn main(args: view [Str]) -> i32 needs Alloc {
     let cli_cfg = fire.parse_cli_args(args, fire.RunOptions.{ ..zeroed })
     if cli_cfg.status == fire.CLI_HELP {
-        let _ = posix.write_stdout_cstr("Usage: doomfire-stria [--simd] [--seconds N] [--seed N] [--help]\n")
+        let _ = posix.write_stdout("Usage: doomfire-stria [--simd] [--seconds N] [--seed N] [--help]\n")
         return 0
     }
     if cli_cfg.status != fire.CLI_OK {
-        let _ = posix.write_stderr_cstr("doomfire-stria: invalid arguments (use --help for usage)\n")
+        let _ = posix.write_stderr("doomfire-stria: invalid arguments (use --help for usage)\n")
         return 2
     }
     let cfg = apply_env_defaults(cli_cfg)
@@ -99,7 +99,7 @@ fn main(args: view [Str]) -> i32 needs Alloc {
 
     let sz = resolve_term_size()
     if !sz.ok {
-        let _ = posix.write_stderr_cstr(
+        let _ = posix.write_stderr(
             "doomfire-stria: standard output is not a terminal with a size (or set COLUMNS and LINES)\n",
         )
         return 1
@@ -114,6 +114,7 @@ fn main(args: view [Str]) -> i32 needs Alloc {
     let run_seconds = cfg.seconds
     let seed = if cfg.has_seed { cfg.seed } else { posix.clock_seed() }
     var rng = fire.seed_rng(seed)
+    let sgr = fire.build_sgr_tables()
 
     // Pre-allocate contiguous byte buffers once via Vec[u8].
     // The frame loop performs zero heap allocations.
@@ -136,7 +137,7 @@ fn main(args: view [Str]) -> i32 needs Alloc {
         {
             var setup_buf = Vec.as_mut_slice(inout out_vec)
             let setup_len = fire.write_setup(inout setup_buf, 0usize)
-            let _ = posix.write_stdout(Slice.sub(setup_buf, 0usize, setup_len))
+            let _ = posix.write_stdout(Slice.sub(Slice.as_view(setup_buf), 0usize, setup_len))
         }
 
         let t_start = posix.now_ms()
@@ -169,6 +170,8 @@ fn main(args: view [Str]) -> i32 needs Alloc {
                     Vec.as_slice(fire_vec),
                     fire_w,
                     fire_h,
+                    Slice.as_view(sgr.fg),
+                    Slice.as_view(sgr.bg),
                     inout prev,
                 )
             }
@@ -179,7 +182,7 @@ fn main(args: view [Str]) -> i32 needs Alloc {
             let write_len = status_len + (frame_len_sz - 1usize)
 
             let write_ok = posix.write_stdout(
-                Slice.sub(Vec.as_mut_slice(inout out_vec), write_off, write_off + write_len),
+                Slice.sub(Vec.as_slice(out_vec), write_off, write_off + write_len),
             )
             if !write_ok {
                 break
@@ -207,7 +210,7 @@ fn main(args: view [Str]) -> i32 needs Alloc {
             if has_seconds and (run_seconds > 0.0) and (t_dur >= run_seconds) {
                 var json_slice = Slice.as_mut(inout scratch.data)
                 let jn = fire.format_result_json(inout json_slice, frames, t_dur, cols, rows, sz_avg)
-                posix.write_env_file("DOOMFIRE_RESULT", Slice.sub(json_slice, 0usize, jn))
+                posix.write_env_file("DOOMFIRE_RESULT", Slice.sub(Slice.as_view(json_slice), 0usize, jn))
                 break
             }
 
@@ -224,7 +227,7 @@ fn main(args: view [Str]) -> i32 needs Alloc {
         {
             var restore_buf = Vec.as_mut_slice(inout out_vec)
             let restore_len = fire.write_restore(inout restore_buf, 0usize)
-            let _ = posix.write_stdout(Slice.sub(restore_buf, 0usize, restore_len))
+            let _ = posix.write_stdout(Slice.sub(Slice.as_view(restore_buf), 0usize, restore_len))
         }
     }
     posix.reraise_stop_signal()

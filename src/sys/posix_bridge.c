@@ -26,7 +26,10 @@ static void df_on_signal(int sig) {
     }
 }
 
-static bool df_write_all_const(int32_t fd, const uint8_t *data, size_t len) {
+bool df_write_bytes(int32_t fd, const uint8_t *data, size_t len) {
+    if (len > 0 && data == NULL) {
+        return false;
+    }
     while (len > 0) {
         ssize_t n = write((int)fd, data, len);
         if (n < 0) {
@@ -44,18 +47,7 @@ static bool df_write_all_const(int32_t fd, const uint8_t *data, size_t len) {
     return true;
 }
 
-bool df_write_bytes(int32_t fd, uint8_t *data, size_t len) {
-    return df_write_all_const(fd, data, len);
-}
-
-bool df_write_cstr(int32_t fd, const char *text) {
-    if (text == NULL) {
-        return true;
-    }
-    return df_write_all_const(fd, (const uint8_t *)text, strlen(text));
-}
-
-int32_t df_write_env_file(const char *env_name, uint8_t *data, size_t len) {
+int32_t df_write_env_file(const char *env_name, const uint8_t *data, size_t len) {
     if (env_name == NULL) {
         return -1;
     }
@@ -73,7 +65,7 @@ int32_t df_write_env_file(const char *env_name, uint8_t *data, size_t len) {
     if (fd < 0) {
         return -1;
     }
-    bool ok = df_write_all_const((int32_t)fd, data, len);
+    bool ok = df_write_bytes((int32_t)fd, data, len);
     close(fd);
     return ok ? 0 : -1;
 }
