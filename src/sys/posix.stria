@@ -3,19 +3,11 @@
 
 module sys/posix
 
-cimport "posix_bridge.h" as c
+import std/os/linux as linux
 
-overlay c "posix_bridge.h" {
-    fn df_write_bytes as write_bytes_c(in fd, slice(len) data);
-    fn df_write_env_file as write_env_file_c(cstr env_name, slice(len) data) error(nonzero);
-    fn df_monotonic_time as monotonic_time_c(out sec, out nsec);
-    fn df_tty_size as tty_size_c(out cols, out rows) error(nonzero);
-    fn df_getenv_copy as getenv_copy_c(cstr name, mut_slice(len) buf, out out_len);
-    fn df_install_signals as install_signals_c();
-    fn df_stop_requested as stop_requested_c();
-    fn df_reset_signal_count as reset_signal_count_c();
-    fn df_reraise_stop_signal as reraise_stop_signal_c();
-}
+const STDOUT_FD: i32 = 1
+const STDERR_FD: i32 = 2
+const FILE_MODE_0644: u32 = 0x1A4u32
 
 @flat @zero_pad
 pub struct TermSize {
@@ -24,59 +16,245 @@ pub struct TermSize {
     ok: bool,
 }
 
-pub fn write_stdout(data: view [u8]) -> bool {
-    if Slice.len(data) == 0usize {
-        return true
+@flat @zero_pad
+pub struct SignalState {
+    sfd: i32,
+    stop_sig: i32,
+    mask: u64,
+}
+
+// Linux x86-64 struct winsize: ws_row (u16), ws_col (u16), ws_xpixel (u16), ws_ypixel (u16).
+@flat @align(2)
+struct WinsizeBuf {
+    bytes: [u8; 8],
+}
+
+fn read_le_u16(buf: view [u8], off: usize) -> u16 {
+    u16.from(buf[off]) | (u16.from(buf[off + 1usize]) << 8u16)
+}
+
+fn sig_bit(sig: i32) -> u64 {
+    1u64 << u64.from(sig - 1)
+}
+
+// Writes all bytes with blocking linux.write while SIGINT, SIGTERM, and SIGHUP remain blocked for signalfd4.
+// Because std/os/linux does not yet expose poll, a stalled output descriptor blocks signal handling until write returns.
+fn write_all(fd: i32, data: view [u8]) -> bool {
+    let total = Slice.len(data)
+    var off: usize = 0usize
+    loop {
+        if off >= total {
+            return true
+        }
+        let n = linux.write(fd, Slice.sub(data, off, total))
+        if n <= 0i64 {
+            return false
+        }
+        off = off +% usize.trunc(n)
     }
-    write_bytes_c(c.DF_STDOUT_FD, data)
+}
+
+pub fn write_stdout(data: view [u8]) -> bool {
+    write_all(STDOUT_FD, data)
 }
 
 pub fn write_stderr(data: view [u8]) -> bool {
-    if Slice.len(data) == 0usize {
-        return true
-    }
-    write_bytes_c(c.DF_STDERR_FD, data)
+    write_all(STDERR_FD, data)
 }
 
-pub fn write_env_file(env_name: CStr, data: view [u8]) {
-    let _ = write_env_file_c(env_name, data) catch |_| {}
+pub fn write_env_file(env_name: Str, data: view [u8]) needs Alloc {
+    let maybe_path = linux.read_env(env_name)
+    match move maybe_path {
+        .None => {},
+        .Some(path) => {
+            let path_str = String.as_str(path)
+            if Slice.len(path_str) > 0usize {
+                let flags = linux.O_WRONLY | linux.O_CREAT | linux.O_TRUNC | linux.O_CLOEXEC
+                let fd = linux.openat(linux.AT_FDCWD, path_str, flags, FILE_MODE_0644)
+                if fd >= 0 {
+                    let _ = write_all(fd, data)
+                    let _ = linux.close(fd)
+                }
+            }
+        },
+    }
 }
 
 pub fn now_ms() -> i64 {
-    let t = monotonic_time_c()
-    (t.0 * 1000i64) + (t.1 / 1000000i64)
+    let ns = linux.clock_monotonic_ns()
+    if ns < 0i64 {
+        return 0i64
+    }
+    ns / 1000000i64
 }
 
 pub fn clock_seed() -> u64 {
-    let t = monotonic_time_c()
-    (u64.from(t.0) *% 1000000000u64) +% u64.from(t.1)
+    let ns = linux.clock_monotonic_ns()
+    if ns < 0i64 {
+        return 0u64
+    }
+    u64.trunc(ns)
 }
 
 pub fn tty_size() -> TermSize {
-    let sz = tty_size_c() catch |_| {
+    var ws = WinsizeBuf.{ ..zeroed }
+    var ws_mut = Slice.as_mut(inout ws.bytes)
+    let rc = linux.ioctl_buf(STDOUT_FD, linux.TIOCGWINSZ, inout ws_mut)
+    if rc < 0i64 {
         return TermSize.{ cols: 0usize, rows: 0usize, ok: false }
     }
-    TermSize.{ cols: sz.0, rows: sz.1, ok: true }
+    let ws_view = Slice.as_view(ws.bytes)
+    let rows = usize.from(read_le_u16(ws_view, 0usize))
+    let cols = usize.from(read_le_u16(ws_view, 2usize))
+    if (rows == 0usize) or (cols == 0usize) {
+        return TermSize.{ cols: 0usize, rows: 0usize, ok: false }
+    }
+    TermSize.{ cols: cols, rows: rows, ok: true }
 }
 
 // Copies an environment variable value into buf.
 // Returns (status, len): status 0 = found, 1 = unset, -1 = buffer too small.
-pub fn getenv_copy(name: CStr, buf: view mut [u8]) -> (i32, usize) {
-    getenv_copy_c(name, buf)
+pub fn getenv_copy(name: Str, buf: view mut [u8]) -> (i32, usize) needs Alloc {
+    let maybe_val = linux.read_env(name)
+    match move maybe_val {
+        .None => (1, 0usize),
+        .Some(val) => {
+            let src = String.as_str(val)
+            let n = Slice.len(src)
+            if n > Slice.len(buf) {
+                (-1, n)
+            } else {
+                if n > 0usize {
+                    var dst = buf
+                    for i in 0usize..n {
+                        dst[i] = src[i]
+                    }
+                }
+                (0, n)
+            }
+        },
+    }
 }
 
-pub fn install_signals() {
-    install_signals_c()
+pub fn install_signals() -> SignalState {
+    let mask = sig_bit(linux.SIGINT) | sig_bit(linux.SIGTERM) | sig_bit(linux.SIGHUP)
+    if linux.rt_sigprocmask(linux.SIG_BLOCK, mask) < 0 {
+        return SignalState.{ sfd: -1, stop_sig: 0, mask: 0u64 }
+    }
+    let sfd = linux.signalfd4(-1, mask, linux.SFD_CLOEXEC | linux.SFD_NONBLOCK)
+    if sfd < 0 {
+        let _ = linux.rt_sigprocmask(linux.SIG_UNBLOCK, mask)
+        return SignalState.{ sfd: -1, stop_sig: 0, mask: 0u64 }
+    }
+    SignalState.{ sfd: sfd, stop_sig: 0, mask: mask }
 }
 
-pub fn stop_requested() -> bool {
-    stop_requested_c()
+pub fn stop_requested(inout state: SignalState) -> bool {
+    if state.stop_sig != 0 {
+        return true
+    }
+    if (state.mask == 0u64) or (state.sfd < 0) {
+        return false
+    }
+    let sig = linux.read_signalfd_signo(state.sfd)
+    if sig > 0 {
+        state.stop_sig = sig
+        return true
+    }
+    false
 }
 
-pub fn reset_signal_count() {
-    reset_signal_count_c()
+pub fn reraise_stop_signal(inout state: SignalState) {
+    if (state.mask != 0u64) and (state.sfd >= 0) {
+        let _ = linux.close(state.sfd)
+        state.sfd = -1
+    }
+    if state.mask != 0u64 {
+        let _ = linux.rt_sigprocmask(linux.SIG_UNBLOCK, state.mask)
+        state.mask = 0u64
+    }
+    let sig = state.stop_sig
+    if sig > 0 {
+        state.stop_sig = 0
+        let _ = linux.kill(linux.getpid(), sig)
+    }
 }
 
-pub fn reraise_stop_signal() {
-    reraise_stop_signal_c()
+@flat
+struct EnvTestBuf {
+    bytes: [u8; 32],
+}
+
+test "pure linux os helpers work without c" {
+    assert(write_stdout(""))
+    assert(write_stderr(""))
+    let t0 = now_ms()
+    let t1 = now_ms()
+    assert(t0 > 0i64)
+    assert(t1 >= t0)
+    assert(clock_seed() > 0u64)
+
+    let le_bytes: [u8; 4] = [0x34u8, 0x12u8, 0x78u8, 0x56u8]
+    assert(read_le_u16(Slice.as_view(le_bytes), 0usize) == 0x1234u16)
+    assert(read_le_u16(Slice.as_view(le_bytes), 2usize) == 0x5678u16)
+
+    assert(sig_bit(linux.SIGHUP) == 1u64)
+    assert(sig_bit(linux.SIGINT) == 2u64)
+    assert(sig_bit(linux.SIGTERM) == 16384u64)
+
+    var env_buf = EnvTestBuf.{ ..zeroed }
+    let missing = getenv_copy("DOOMFIRE_NONEXISTENT_ENV_VAR_000", Slice.as_mut(inout env_buf.bytes))
+    assert(missing.0 == 1)
+    assert(missing.1 == 0usize)
+
+    // Verify getenv_copy found (status 0) and too-small (status -1) against an existing env var.
+    let probe_names: [Str; 3] = ["PATH", "HOME", "STRIA_STD_DIR"]
+    var checked_env = false
+    for idx in 0usize..3usize {
+        if !checked_env {
+            let name = probe_names[idx]
+            let maybe_val = linux.read_env(name)
+            match move maybe_val {
+                .None => {},
+                .Some(expected) => {
+                    let expected_str = String.as_str(expected)
+                    let elen = Slice.len(expected_str)
+                    if elen > 0usize {
+                        var small = Vec.[u8].with_capacity(0usize)
+                        let too_small = getenv_copy(name, Vec.as_mut_slice(inout small))
+                        assert(too_small.0 == -1)
+                        assert(too_small.1 == elen)
+
+                        var exact = Vec.[u8].with_capacity(elen)
+                        Vec.resize(inout exact, elen, 0u8)
+                        let found = getenv_copy(name, Vec.as_mut_slice(inout exact))
+                        assert(found.0 == 0)
+                        assert(found.1 == elen)
+                        assert(Vec.as_slice(exact) == expected_str)
+                        checked_env = true
+                    }
+                },
+            }
+        }
+    }
+    assert(checked_env)
+
+    // A zero-initialized SignalState never reads from or closes fd 0.
+    var empty_sig = SignalState.{ ..zeroed }
+    assert(!stop_requested(inout empty_sig))
+    reraise_stop_signal(inout empty_sig)
+    assert(empty_sig.sfd == 0)
+    assert(empty_sig.mask == 0u64)
+
+    // Self-sent blocked SIGHUP arrives via signalfd4. Clear stop_sig before cleanup.
+    var sig = install_signals()
+    assert(sig.sfd >= 0)
+    assert(!stop_requested(inout sig))
+    assert(linux.kill(linux.getpid(), linux.SIGHUP) == 0)
+    assert(stop_requested(inout sig))
+    assert(sig.stop_sig == linux.SIGHUP)
+    sig.stop_sig = 0
+    reraise_stop_signal(inout sig)
+    assert(sig.sfd == -1)
+    assert(sig.mask == 0u64)
 }

@@ -12,7 +12,7 @@ struct Scratch256 {
     data: [u8; 256],
 }
 
-fn apply_env_defaults(cli_cfg: fire.RunOptions) -> fire.RunOptions {
+fn apply_env_defaults(cli_cfg: fire.RunOptions) -> fire.RunOptions needs Alloc {
     var cfg = cli_cfg
     var buf = Scratch256.{ ..zeroed }
 
@@ -59,7 +59,7 @@ fn apply_env_defaults(cli_cfg: fire.RunOptions) -> fire.RunOptions {
     cfg
 }
 
-fn resolve_term_size() -> posix.TermSize {
+fn resolve_term_size() -> posix.TermSize needs Alloc {
     let tty = posix.tty_size()
     if tty.ok {
         return tty
@@ -123,6 +123,7 @@ fn main(args: view [Str]) -> i32 needs Alloc {
     let out_cap = fire.STATUS_ROOM + frame_max + fire.SGR_MAX
     let fire_cap = fire_w * fire_h
 
+    var sig_state = posix.SignalState.{ sfd: -1, stop_sig: 0, mask: 0u64 }
     {
         var out_vec = Vec.[u8].with_capacity(out_cap)
         Vec.resize(inout out_vec, out_cap, 0u8)
@@ -131,7 +132,7 @@ fn main(args: view [Str]) -> i32 needs Alloc {
 
         fire.init_fire_grid(Vec.as_mut_slice(inout fire_vec), fire_w, fire_h)
 
-        posix.install_signals()
+        sig_state = posix.install_signals()
 
         // Terminal setup sequence (exact match to doomfire.c).
         {
@@ -141,6 +142,8 @@ fn main(args: view [Str]) -> i32 needs Alloc {
         }
 
         let t_start = posix.now_ms()
+        var t_now = t_start
+        var last_sig_ms = t_start
         var frames: u64 = 0u64
         var sz_min: u64 = 0u64
         var sz_max: u64 = 0u64
@@ -151,8 +154,11 @@ fn main(args: view [Str]) -> i32 needs Alloc {
         var scratch = Scratch256.{ ..zeroed }
 
         loop {
-            if posix.stop_requested() {
-                break
+            if ((frames & 15u64) == 0u64) or ((t_now - last_sig_ms) >= 50i64) {
+                last_sig_ms = t_now
+                if posix.stop_requested(inout sig_state) {
+                    break
+                }
             }
 
             if simd_mode {
@@ -188,7 +194,7 @@ fn main(args: view [Str]) -> i32 needs Alloc {
                 break
             }
 
-            let t_now = posix.now_ms()
+            t_now = posix.now_ms()
             frames = frames +% 1u64
             if frames == 1u64 {
                 sz_min = frame_len
@@ -218,18 +224,19 @@ fn main(args: view [Str]) -> i32 needs Alloc {
             let n = fire.format_status_line(inout st_slice, sz_min, sz_avg, sz_max, fps)
             status_len = if n < fire.STATUS_ROOM { n } else { 0usize }
             let st_start = frame_off - status_len
-            var out_st = Vec.as_mut_slice(inout out_vec)
-            Slice.copy_at(inout out_st, st_start, scratch.data, 0usize, status_len)
+            if status_len > 0usize {
+                var out_st = Vec.as_mut_slice(inout out_vec)
+                let _ = fire.write_slice_at(inout out_st, st_start, Slice.sub(Slice.as_view(scratch.data), 0usize, status_len))
+            }
         }
 
         // Restore terminal state before dropping buffers and re-raising any signal.
-        posix.reset_signal_count()
         {
             var restore_buf = Vec.as_mut_slice(inout out_vec)
             let restore_len = fire.write_restore(inout restore_buf, 0usize)
             let _ = posix.write_stdout(Slice.sub(Slice.as_view(restore_buf), 0usize, restore_len))
         }
     }
-    posix.reraise_stop_signal()
+    posix.reraise_stop_signal(inout sig_state)
     0
 }
