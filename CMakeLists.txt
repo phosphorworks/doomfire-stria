@@ -45,7 +45,6 @@ add_custom_command(
         "${CMAKE_CURRENT_SOURCE_DIR}/stria.toml"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/main.stria"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/fire.stria"
-        "${CMAKE_CURRENT_SOURCE_DIR}/src/sys/posix.stria"
     COMMENT "Emitting C11 from Stria sources"
     VERBATIM
 )
