@@ -247,7 +247,11 @@ pub fn spread_fire_simd(fire: view mut [u8], width: usize, height: usize, inout 
 
 pub fn write_slice_at(inout dst: view mut [u8], pos: usize, src: view [u8]) -> usize {
     let n = Slice.len(src)
-    Slice.copy_at(inout dst, pos, src, 0, n)
+    let dst_len = Slice.len(dst)
+    assert((n <= dst_len) and (pos <= (dst_len - n)))
+    for i in 0usize..n {
+        dst[pos +% i] = src[i]
+    }
     pos +% n
 }
 
@@ -286,7 +290,6 @@ pub fn encode_frame(
 
     var dst = out
     let out_len = Slice.len(dst)
-    let pixel = Slice.as_view(PIXEL_BYTES)
     var pos = start
     var prev_hi = prev.hi
     var prev_lo = prev.lo
@@ -308,7 +311,7 @@ pub fn encode_frame(
                     break
                 }
                 let s = sgr_bg[usize.from(lo)]
-                Slice.copy_at(inout dst, pos, s.text, 0, SGR_MAX)
+                u8x16.store(inout dst, pos, u8x16.load(Slice.as_view(s.text), 0usize))
                 pos = pos +% s.len
             }
             if hi != prev_hi {
@@ -316,13 +319,15 @@ pub fn encode_frame(
                     break
                 }
                 let s = sgr_fg[usize.from(hi)]
-                Slice.copy_at(inout dst, pos, s.text, 0, SGR_MAX)
+                u8x16.store(inout dst, pos, u8x16.load(Slice.as_view(s.text), 0usize))
                 pos = pos +% s.len
             }
             if (out_len < PIXEL_LEN) or (pos > (out_len - PIXEL_LEN)) {
                 break
             }
-            Slice.copy_at(inout dst, pos, pixel, 0, PIXEL_LEN)
+            dst[pos] = PIXEL_BYTES[0usize]
+            dst[pos +% 1usize] = PIXEL_BYTES[1usize]
+            dst[pos +% 2usize] = PIXEL_BYTES[2usize]
             pos = pos +% PIXEL_LEN
             prev_hi = hi
             prev_lo = lo
@@ -791,8 +796,11 @@ test "spread_fire_simd cooling and bounds" {
     let v = u8x16.splat(0u8) -| u8x16.splat(1u8)
     assert(vec.sum(v) == 0u8)
     let v2 = u8x16.splat(25u8) -| u8x16.splat(1u8)
-    assert(v2[0usize] == 24u8)
-    assert(v2[15usize] == 24u8)
+    var v2_buf = Sgr.{ ..zeroed }
+    var v2_slice = Slice.as_mut(inout v2_buf.text)
+    u8x16.store(inout v2_slice, 0usize, v2)
+    assert(v2_buf.text[0usize] == 24u8)
+    assert(v2_buf.text[15usize] == 24u8)
 }
 
 test "encode_frame status line and result json" {
