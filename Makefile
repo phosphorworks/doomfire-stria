@@ -12,7 +12,7 @@ STD = -std=c11
 PREFIX ?= /usr/local
 
 GEN_C = doomfire_stria_gen.c
-STRIA_SRCS = stria.toml src/main.stria src/fire.stria src/sys/posix.stria
+STRIA_SRCS = stria.toml src/main.stria src/fire.stria
 
 all: doomfire-stria
 
